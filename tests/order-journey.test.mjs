@@ -73,10 +73,10 @@ test('read-only journey preserves all source records and escapes user content',(
  assert.match(html,/Payment & shipment progress/);assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<script>'));assert.deepEqual(state,original);
 });
 
-test('LAE purchase guidance keeps lead-time confirmation, advance, supplier artwork and production window distinct',()=>{
+test('LAE purchase guidance proceeds from PI through advance, supplier artwork, specifications and lead time',()=>{
  const state=fresh(),{o,user}=prepare(state);
  const phases=laePoStages.map(([key])=>key);
- assert.deepEqual(phases.slice(phases.indexOf('SPEC_CONFIRM'),phases.indexOf('SAMPLE_DONE')),['SPEC_CONFIRM','LEAD_TIME_CONFIRMED','PAYMENT','ARTWORK','LEAD_TIME']);
+ assert.deepEqual(phases.slice(phases.indexOf('PI'),phases.indexOf('SAMPLE_DONE')),['PI','PAYMENT','ARTWORK','SPEC_CONFIRM','LEAD_TIME_CONFIRMED','LEAD_TIME']);
  state.payments=state.payments.filter(p=>!p.allocations.some(a=>a.orderId===o.id));
  Object.assign(o,{productionWindowStartedAt:null,productionStartedAt:null,productionCompletedAt:null,preproductionSample:null,processExemptions:[]});
  o.artwork.supplierConfirmed=null;
@@ -84,23 +84,37 @@ test('LAE purchase guidance keeps lead-time confirmation, advance, supplier artw
  const dialog=stage=>processUI.modal('process-view',{stage,id:o.id}).body;
 
  o.pi.commitmentConfirmed=false;
- assert.equal(orderProgress(state,o,user).action,'pi');
- assert.doesNotMatch(dialog('PAYMENT'),/data-action="initial-payment"/);
-
- o.pi.commitmentConfirmed=true;
+ delete o.productionLeadTimeConfirmation;
+ o.technicalConfirmation=null;
  assert.equal(orderProgress(state,o,user).action,'initial-payment');
  assert.match(dialog('PAYMENT'),/data-action="initial-payment"/);
  assert.match(dialog('ARTWORK'),/data-action="artwork"/);
  assert.doesNotMatch(dialog('ARTWORK'),/data-action="artwork-confirm"/);
+ assert.doesNotMatch(dialog('SPEC_CONFIRM'),/data-action="technical-confirm"/);
+ assert.doesNotMatch(dialog('LEAD_TIME_CONFIRMED'),/data-action="confirm-lead-time"/);
  assert.equal(processStageStates(state,o).LEAD_TIME,false);
 
  const proof=state.files.find(f=>f.orderIds.includes(o.id));
  const advance=paymentSchedule(state,o).find(m=>m.trigger==='PI');
- const paid=execute(state,{type:'COMPLETE_INITIAL_PAYMENT',payload:{orderId:o.id,termIndex:advance.index,date:'2026-10-14',currency:o.currency,amount:major(advance.amount),inrRate:'85',reference:'JOURNEY-ADVANCE-BANK',fileIds:[proof.id]}},user,{now:'2026-10-14T10:00:00Z',id:()=>crypto.randomUUID()}).state;
+ const run=(input,type,payload)=>execute(input,{type,payload:{orderId:o.id,...payload}},user,{now:'2026-10-14T10:00:00Z',id:()=>crypto.randomUUID()}).state;
+ const paid=run(state,'COMPLETE_INITIAL_PAYMENT',{termIndex:advance.index,date:'2026-10-14',currency:o.currency,amount:major(advance.amount),inrRate:'85',reference:'JOURNEY-ADVANCE-BANK',fileIds:[proof.id]});
  const after=paid.orders.find(x=>x.id===o.id);
  assert.equal(processStageStates(paid,after).PAYMENT,true);
  assert.equal(processStageStates(paid,after).LEAD_TIME,false);
  assert.equal(orderProgress(paid,after,user).action,'artwork-confirm');
+
+ const artwork=run(paid,'CONFIRM_ARTWORK',{remarks:'Supplier accepted artwork.',fileIds:[proof.id]});
+ const withArtwork=artwork.orders.find(x=>x.id===o.id);
+ assert.equal(orderProgress(artwork,withArtwork,user).action,'technical-confirm');
+ assert.equal(processStageStates(artwork,withArtwork).LEAD_TIME_CONFIRMED,false);
+ const technical=run(artwork,'CONFIRM_TECHNICAL',{channel:'EMAIL',remarks:'Supplier accepted the specification.',fileIds:[proof.id]});
+ const withTechnical=technical.orders.find(x=>x.id===o.id);
+ assert.equal(orderProgress(technical,withTechnical,user).action,'confirm-lead-time');
+ const lead=run(technical,'CONFIRM_PRODUCTION_LEAD_TIME',{confirmed:true});
+ const withLead=lead.orders.find(x=>x.id===o.id);
+ assert.equal(processStageStates(lead,withLead).LEAD_TIME_CONFIRMED,true);
+ assert.equal(processStageStates(lead,withLead).LEAD_TIME,true);
+ assert.equal(orderProgress(lead,withLead,user).action,'preprod-sample');
 
  const remaining=o.paymentTerms.steps.at(-1);
  o.paymentTerms.steps=[{...remaining,percent:100}];
@@ -109,4 +123,28 @@ test('LAE purchase guidance keeps lead-time confirmation, advance, supplier artw
  assert.equal(orderProgress(state,o,user).action,'artwork-confirm');
  assert.match(dialog('ARTWORK'),/data-action="artwork-confirm"/);
  assert.equal(processStageStates(state,o).LEAD_TIME,false);
+});
+
+test('a legacy PO with completed advance, specification and lead time proceeds from pending supplier artwork',()=>{
+ const state=fresh(),{o,user}=prepare(state);
+ const technical=structuredClone(o.technicalConfirmation);
+ Object.assign(o,{productionWindowStartedAt:null,productionStartedAt:null,productionCompletedAt:null,preproductionSample:null,processExemptions:[]});
+ o.artwork.supplierConfirmed=null;
+ o.pi.commitmentConfirmed=true;
+ delete o.productionLeadTimeConfirmation;
+ const before=structuredClone(state);
+ const stages=processStageStates(state,o);
+ assert.equal(stages.PAYMENT,true);
+ assert.equal(stages.ARTWORK,false);
+ assert.equal(stages.SPEC_CONFIRM,true);
+ assert.equal(stages.LEAD_TIME_CONFIRMED,true);
+ assert.equal(orderProgress(state,o,user).action,'artwork-confirm');
+ assert.deepEqual(state,before);
+
+ const proof=state.files.find(f=>f.orderIds.includes(o.id));
+ const updated=execute(state,{type:'CONFIRM_ARTWORK',payload:{orderId:o.id,remarks:'Supplier accepted artwork.',fileIds:[proof.id]}},user,{now:'2026-10-14T10:00:00Z'}).state;
+ const after=updated.orders.find(x=>x.id===o.id);
+ assert.deepEqual(after.technicalConfirmation,technical);
+ assert.deepEqual(after.pi,o.pi);
+ assert.equal(processStageStates(updated,after).LEAD_TIME,true);
 });

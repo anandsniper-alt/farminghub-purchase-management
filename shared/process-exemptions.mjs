@@ -3,13 +3,14 @@ import {ensure,text,dateValid,scopeAllowed} from './domain.mjs';
 export const PROCESS_ACTIONS={PI_RECORD:'Record supplier PI',PAYMENT:'Record / authorize payment',TECHNICAL:'Confirm specifications',ARTWORK:'Submit / confirm artwork',PRODUCTION_WINDOW:'Start production lead-time tracking'};
 export const PROCESS_EXEMPTIONS={
  CONFIRM:{label:'Supplier PO acknowledgement',actions:['PI_RECORD','TECHNICAL','PAYMENT'],tab:'overview'},
- SPEC_CONFIRM:{label:'Technical specification confirmation',actions:['ARTWORK','PAYMENT'],tab:'items'},
- ARTWORK:{label:'Artwork approval and supplier confirmation',actions:['PRODUCTION_WINDOW'],tab:'items'}
+ SPEC_CONFIRM:{label:'Technical specification confirmation',actions:['PRODUCTION_WINDOW'],tab:'items'},
+ ARTWORK:{label:'Artwork approval and supplier confirmation',actions:['TECHNICAL','PRODUCTION_WINDOW'],tab:'items'}
 };
 export function processExemptionWindowOpen(o){return !o.processExemptionCutoffAt&&!o.preproductionSample?.approvedAt&&!o.preproductionSample?.rejectedAt&&!['APPROVED','REJECTED'].includes(o.preproductionSample?.status)&&!o.productionStartedAt&&!o.productionCompletedAt&&!(o.shipments||[]).some(s=>s.actualDeparture||s.actualArrival);}
 export function processGateDone(o,stage,shipmentId=null){const s=o.shipments?.find(s=>s.id===shipmentId);return !!({CONFIRM:o.confirmation?.revision===o.revision,SPEC_CONFIRM:o.technicalConfirmation?.revision===o.revision,ARTWORK:o.artwork?.current&&!o.artwork.pending&&o.artwork.supplierConfirmed?.artworkId===o.artwork.current.id,SAMPLE:o.preproductionSample?.status==='APPROVED',BULK_QC:o.bulkQc?.result==='PASS',READY:o.productionCompletedAt,BL:s?.blNumber&&s?.blDate,INSURANCE:s?.insurance?.insuredAt}[stage]);}
 const historicalArtworkPayment=(stage,action)=>stage==='ARTWORK'&&action==='PAYMENT';
-export function activeProcessExemptions(o){return (o.processExemptions||[]).filter(x=>processExemptionWindowOpen(o)&&Object.hasOwn(PROCESS_EXEMPTIONS,x.stage)&&Array.isArray(x.actions)&&x.actions.every(a=>PROCESS_EXEMPTIONS[x.stage].actions.includes(a)||historicalArtworkPayment(x.stage,a))&&x.status==='APPROVED'&&x.revision===o.revision&&!processGateDone(o,x.stage,x.shipmentId));}
+const historicalAction=(stage,action)=>historicalArtworkPayment(stage,action)||(stage==='SPEC_CONFIRM'&&['ARTWORK','PAYMENT'].includes(action));
+export function activeProcessExemptions(o){return (o.processExemptions||[]).filter(x=>processExemptionWindowOpen(o)&&Object.hasOwn(PROCESS_EXEMPTIONS,x.stage)&&Array.isArray(x.actions)&&x.actions.every(a=>PROCESS_EXEMPTIONS[x.stage].actions.includes(a)||historicalAction(x.stage,a))&&x.status==='APPROVED'&&x.revision===o.revision&&!processGateDone(o,x.stage,x.shipmentId));}
 export function pendingProcessExemptions(o){const seen=new Set();return (o.processExemptions||[]).slice().reverse().filter(x=>{if(x.revision!==o.revision)return false;const key=x.stage+':'+(x.shipmentId||'');if(seen.has(key))return false;seen.add(key);return Object.hasOwn(PROCESS_EXEMPTIONS,x.stage)&&['APPROVED','REVOKED','BOUNDARY_CLOSED'].includes(x.status)&&!processGateDone(o,x.stage,x.shipmentId);});}
 export function processGateExemption(o,stage,action,shipmentId=null){return activeProcessExemptions(o).find(x=>x.stage===stage&&x.shipmentId===(shipmentId||null)&&(x.actions.includes(action)||(action==='PRODUCTION_WINDOW'&&x.actions.some(a=>historicalArtworkPayment(stage,a)))));}
 export function processGateAllowed(o,stage,action,shipmentId=null){return processGateDone(o,stage,shipmentId)||!!processGateExemption(o,stage,action,shipmentId);}

@@ -39,18 +39,19 @@ export function createSeed(today=isoDay(),reviewOrders){
  function pi(oid,day){
   const o=order(oid);
   run('CONFIRM_SUPPLIER',{orderId:oid,channel:'EMAIL',remarks:'DEMO supplier accepted current PO.',fileId:evidence(oid,'PO-confirmation',day)},day);
-  run('RECORD_PI',{orderId:oid,number:'DEMO-PI-'+o.number,date:day,currency:o.currency,amount:major(orderTotal(o)),quantity:shipmentTotals(o).required,termsConfirmed:true,commitmentConfirmed:true,fileId:evidence(oid,'PI',day)},day);
+  run('RECORD_PI',{orderId:oid,number:'DEMO-PI-'+o.number,date:day,currency:o.currency,amount:major(orderTotal(o)),quantity:shipmentTotals(o).required,termsConfirmed:true,fileId:evidence(oid,'PI',day)},day);
   run('VERIFY_PI',{orderId:oid},day);
   run('APPROVE_PI',{orderId:oid},day);
-  run('CONFIRM_TECHNICAL',{orderId:oid,channel:'EMAIL',remarks:'DEMO supplier confirmed the current technical specification package.',fileId:evidence(oid,'technical-confirmation',day)},day);
-  run('SUBMIT_ARTWORK',{orderId:oid,fileId:evidence(oid,'artwork',day),remarks:'DEMO brand artwork.'},day);
-  run('APPROVE_ARTWORK',{orderId:oid},day,product);
  }
  function confirmArtwork(oid,day){
+  run('SUBMIT_ARTWORK',{orderId:oid,fileId:evidence(oid,'artwork',day),remarks:'DEMO brand artwork.'},day);
+  run('APPROVE_ARTWORK',{orderId:oid},day,product);
   run('CONFIRM_ARTWORK',{orderId:oid,fileId:evidence(oid,'artwork-ack',day),remarks:'DEMO supplier accepted artwork.'},day);
  }
  function pay(oid,termIndex,shipmentId,day){run('AUTHORIZE_PAYMENT',{orderId:oid,termIndex,shipmentId},day);const m=paymentSchedule(state,order(oid)).find(m=>m.index===termIndex&&m.shipmentId===(shipmentId||null));const amount=major(m.amount);const r=run('RECORD_PAYMENT',{reference:'DEMO-SWIFT-'+id(),date:day,currency:'USD',amount,inrRate:'85.50',fileId:evidence(oid,'SWIFT',day),remarks:'Demonstration exchange rate only; not a current quote.',allocations:[{orderId:oid,termIndex,shipmentId,amount}]},day);const a=state.payments.find(p=>p.id===r.id).allocations[0];run('ACKNOWLEDGE_PAYMENT',{paymentId:r.id,allocationId:a.id,realizedAmount:amount,supplierRate:'1',fileId:evidence(oid,'receipt',day),remarks:'DEMO receipt.'},day);}
  function produce(oid,start,finish){
+  run('CONFIRM_TECHNICAL',{orderId:oid,channel:'EMAIL',remarks:'DEMO supplier confirmed the current technical specification package.',fileId:evidence(oid,'technical-confirmation',start)},start);
+  run('CONFIRM_PRODUCTION_LEAD_TIME',{orderId:oid,confirmed:true,remarks:'DEMO supplier confirmed the agreed production days.'},start);
   run('RECORD_PREPRODUCTION_SAMPLE',{orderId:oid,remarks:'DEMO pre-production sample completed immediately before bulk production.',fileId:evidence(oid,'preproduction-sample',start)},start);
   run('APPROVE_PREPRODUCTION_SAMPLE',{orderId:oid,result:'APPROVED',remarks:'DEMO pre-production sample approved by Purchase.'},start);
   run('START_PRODUCTION',{orderId:oid,date:start,remarks:'DEMO bulk production started after sample approval.'},start);

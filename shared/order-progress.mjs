@@ -1,7 +1,7 @@
 import {CI_RULES,ciEnabled,ciInvoices,ciDispatchReadiness} from './ci-payments.mjs';
 import {processGateAllowed,processGateDone,pendingProcessExemptions} from './process-exemptions.mjs';
 import {arrivalCostingStatus} from './arrival-costing.mjs';
-import {canEdit,canPerformApproval,approvalRoles,issueReadiness,initialPaymentStatus,productionLeadTimeConfirmed,shipmentTotals,paymentSchedule,financials,orderTotal,hasValueTerms,formatMoney} from './domain.mjs';
+import {canEdit,canPerformApproval,approvalRoles,issueReadiness,initialPaymentStatus,productionLeadTimeConfirmed,productionLeadTimeGateBlockers,shipmentTotals,paymentSchedule,financials,orderTotal,hasValueTerms,formatMoney} from './domain.mjs';
 import {shippingDocReadiness} from './shipping.mjs';
 
 /** Read-only navigation advice. Domain commands remain the authority for every save. */
@@ -18,21 +18,33 @@ export function orderProgress(state,o,user){
  if(!o.revisions.length)return advice(2,'Check the order status',['No issued PO was found. Ask your Purchase Manager to review the order before recording supplier documents.']);
  if(o.manualClosed)return advice(12,'Order was short closed',['Unfulfilled quantities remain in history.','Open PI & payments to check outstanding receipts or balances.'],'tab','Review payments',{value:'finance'},true);
  const lae=o.scope==='LAE_IMPORT',nextCommercial='PAYMENT';
- if(!processGateAllowed(o,'CONFIRM',o.pi?.status!=='APPROVED'?'PI_RECORD':(!processGateDone(o,'SPEC_CONFIRM')&&!processGateAllowed(o,'SPEC_CONFIRM',nextCommercial)?'TECHNICAL':nextCommercial)))return advice(3,'Get the supplier to confirm the PO',['Send the current issued PO to the supplier.','Check that the reply refers to this PO and revision.','Attach the supplier reply; do not use an internal message as supplier confirmation.'],'supplier','Supplier PO acknowledgement');
+ const supplierAdvice=()=>advice(3,'Get the supplier to confirm the PO',['Send the current issued PO to the supplier.','Check that the reply refers to this PO and revision.','Attach the supplier reply; do not use an internal message as supplier confirmation.'],'supplier','Supplier PO acknowledgement');
+ const acknowledgementAction=o.pi?.status!=='APPROVED'?'PI_RECORD':
+  !lae&&!processGateAllowed(o,'SPEC_CONFIRM',nextCommercial)?'TECHNICAL':nextCommercial;
+ if(!processGateAllowed(o,'CONFIRM',acknowledgementAction))return supplierAdvice();
  if(!o.pi)return advice(4,'Record the supplier PI',['PI means the supplier proforma invoice.','Enter the number and date exactly as shown on the PI.','Check supplier, currency, quantity and total, then attach the PI.'],'pi','Record supplier PI');
- if(['RECEIVED','REVERIFY'].includes(o.pi.status))return advice(4,'Compare the PI with this PO',['Check the PI number and supplier.','Match currency, quantity, total, payment terms and delivery commitment.','If they differ, replace the PI or request a controlled PO revision.'],'verify-pi','Verify PI');
+ if(['RECEIVED','REVERIFY'].includes(o.pi.status))return advice(4,'Compare the PI with this PO',['Check the PI number and supplier.',lae?'Match currency, quantity, total and payment terms.':'Match currency, quantity, total, payment terms and delivery commitment.','If they differ, replace the PI or request a controlled PO revision.'],'verify-pi','Verify PI');
  if(o.pi.status==='VERIFIED')return advice(4,'PI approval is required',['The PI has been checked.','An allowed approver must review it before payments and production can continue.'],'approve-pi','Approve PI',{},approval('APPROVE_PI'),'APPROVE_PI');
  if(o.pi.status!=='APPROVED')return advice(4,'Review the PI status',['Ask the Purchase Manager to review this PI. Do not skip approval.']);
- const artworkPending=lae?(!processGateDone(o,'ARTWORK')&&!(o.productionWindowStartedAt&&processGateAllowed(o,'ARTWORK','PRODUCTION_WINDOW'))):!processGateAllowed(o,'ARTWORK',nextCommercial);
  const advancementPending=pay.required&&!pay.complete;
- const technicalAction=artworkPending&&(!lae||!advancementPending)?'ARTWORK':nextCommercial;
- if(!processGateAllowed(o,'SPEC_CONFIRM',technicalAction))return advice(5,'Confirm the product specifications',['Send the correct technical details for this PO revision.','Attach the supplier confirmation and explain what was confirmed.'],'technical-confirm','Technical specification confirmation');
- if(lae&&!productionLeadTimeConfirmed(o))return advice(5,'Confirm the supplier’s production lead time',['Check the supplier’s committed production days against this PO.','Record the supplier PI with the confirmed lead time, then verify and approve it.'],'pi','Record supplier PI');
- const advanceAdvice=()=>advice(6,'Record the advance payment',['Record only a payment already made by your bank. This software does not transfer money.','Check the bank reference, payment currency, amount and bank exchange rate.','Attach the SWIFT/bank proof. Supplier receipt is recorded separately.',...(lae?['Artwork can be submitted and approved in parallel. Obtain the supplier’s artwork confirmation after all required advances are recorded.']:[])],'initial-payment','Complete payment',{},approval('COMPLETE_INITIAL_PAYMENT'),'COMPLETE_INITIAL_PAYMENT');
+ const advanceAdvice=()=>advice(lae?5:6,'Record the advance payment',['Record only a payment already made by your bank. This software does not transfer money.','Check the bank reference, payment currency, amount and bank exchange rate.','Attach the SWIFT/bank proof. Supplier receipt is recorded separately.',...(lae?['Artwork can be submitted and approved in parallel. Obtain the supplier’s artwork confirmation after all required advances are recorded.']:[])],'initial-payment','Complete payment',{},approval('COMPLETE_INITIAL_PAYMENT'),'COMPLETE_INITIAL_PAYMENT');
+ const technicalAdvice=()=>advice(lae?6:5,'Confirm the product specifications',['Send the correct technical details for this PO revision.','Attach the supplier confirmation and explain what was confirmed.'],'technical-confirm','Technical specification confirmation');
+ const technicalPending=lae&&!processGateAllowed(o,'SPEC_CONFIRM','PRODUCTION_WINDOW');
+ const artworkPending=lae?!processGateAllowed(o,'ARTWORK',technicalPending?'TECHNICAL':'PRODUCTION_WINDOW'):!processGateAllowed(o,'ARTWORK',nextCommercial);
+ if(!lae&&!processGateAllowed(o,'SPEC_CONFIRM',artworkPending?'ARTWORK':nextCommercial))return technicalAdvice();
  if(lae&&advancementPending)return advanceAdvice();
  if(artworkPending&&o.artwork?.pending)return advice(lae?6:5,'Artwork approval is required',['Review the submitted label, packaging and branding.','Send the approved version to the supplier.'],'approve-artwork','Approve artwork',{},approval('APPROVE_ARTWORK'),'APPROVE_ARTWORK');
  if(artworkPending&&!o.artwork?.current)return advice(lae?6:5,'Submit the artwork',['Attach the correct label, packaging and branding files.','Check the item and brand before submitting for approval.'],'artwork','Submit artwork');
  if(artworkPending)return advice(lae?6:5,'Get the supplier to confirm the artwork',['Send the current approved artwork.','Attach the supplier reply confirming that exact artwork version.'],'artwork-confirm','Supplier artwork confirmation');
+ if(technicalPending){
+  if(!processGateAllowed(o,'CONFIRM','TECHNICAL'))return supplierAdvice();
+  return technicalAdvice();
+ }
+ if(lae&&!productionLeadTimeConfirmed(o)){
+  const blockers=productionLeadTimeGateBlockers(state,o);
+  if(blockers.length)return advice(6,'Review production readiness',blockers);
+  return advice(6,'Confirm the supplier’s production lead time',['Check the supplier’s committed production days against this PO.','Record the confirmation for the current PO revision.'],'confirm-lead-time','Confirm production lead time');
+ }
  if(advancementPending)return advanceAdvice();
  if(!o.productionWindowStartedAt)return advice(6,'Review production readiness',['Commercial confirmations are recorded, but the production lead-time start is missing. Ask the Purchase Manager to review this order.']);
  if(!processGateAllowed(o,'SAMPLE','PRODUCTION')&&(!o.preproductionSample||o.preproductionSample.status==='REJECTED'))return advice(7,o.preproductionSample?'Record a corrected sample':'Record sample completion',['Get evidence that the pre-production sample is complete.','Check the item and required changes. A rejected sample must be corrected.'],'preprod-sample','Record sample completion');
@@ -82,7 +94,8 @@ export function orderJourney(state,o){
   if(!s.actualDeparture){
    next='Confirm loaded on vessel';
    const pi=o.pi;
-   if(!(pi?.status==='APPROVED'&&pi.revision===o.revision&&pi.currency===o.currency&&pi.amountMinor===orderTotal(o)&&pi.quantity===quantities.required&&pi.termsConfirmed&&pi.commitmentConfirmed))blockers.push('Approve a matching PI for the current PO revision.');
+   if(!(pi?.status==='APPROVED'&&pi.revision===o.revision&&pi.currency===o.currency&&pi.amountMinor===orderTotal(o)&&pi.quantity===quantities.required&&pi.termsConfirmed&&(o.scope==='LAE_IMPORT'||pi.commitmentConfirmed)))blockers.push('Approve a matching PI for the current PO revision.');
+   if(o.scope==='LAE_IMPORT'&&!productionLeadTimeConfirmed(o))blockers.push('Confirm production lead time for the current PO revision.');
    if(hasValueTerms(o.paymentTerms)&&!initial.complete)blockers.push('Complete the current advance payment.');
    if(!o.productionCompletedAt)blockers.push('Confirm production completion.');
    if(o.bulkQc?.result!=='PASS')blockers.push('Record bulk QC as PASS.');

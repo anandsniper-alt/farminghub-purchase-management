@@ -5,7 +5,7 @@ import {execute,paymentSchedule,major} from '../shared/domain.mjs';
 import {processGateAllowed,activeProcessExemptions,pendingProcessExemptions} from '../shared/process-exemptions.mjs';
 import {orderProgress} from '../shared/order-progress.mjs';
 const now='2026-09-17T12:00:00Z';
-function fixture(){let state=createSeed('2026-09-11');const o=state.orders.find(o=>o.pi?.status==='APPROVED'&&paymentSchedule(state,o).some(m=>m.trigger==='PI'));state.payments=state.payments.filter(p=>!p.allocations.some(a=>a.orderId===o.id));o.artwork={current:null,pending:null,history:[],supplierConfirmed:null};o.paymentAuthorizations=[];o.productionWindowStartedAt=null;o.productionStartedAt=null;o.productionCompletedAt=null;o.preproductionSample=null;delete o.processExemptionCutoffAt;o.bulkQc=null;o.shipments=[];o.processExemptions=[];const actor=state.users.find(u=>u.role==='MANAGER'),file=state.files.find(f=>f.orderIds.includes(o.id));return {state,o,actor,file,run(type,p={},who=actor,input=state){return execute(input,{type,payload:{orderId:o.id,...p}},who,{now});},grant(stage='ARTWORK',actions=['PRODUCTION_WINDOW']){return {stage,actions,reason:'Supplier artwork pending; track the production lead-time baseline separately.',ownerId:actor.id,due:'2026-09-18',confirm:true};},payment(){const amount=paymentSchedule(state,o).filter(m=>m.trigger==='PI').reduce((n,m)=>n+m.amount,0);return {date:'2026-09-17',currency:o.currency,amount:major(amount),invoiceRate:'1',inrRate:'90',reference:'EXEMPTION-TEST-PAYMENT',fileIds:[file.id],remarks:'Isolated actual-payment fixture'};}};}
+function fixture(){let state=createSeed('2026-09-11');const o=state.orders.find(o=>o.pi?.status==='APPROVED'&&o.technicalConfirmation?.revision===o.revision&&paymentSchedule(state,o).some(m=>m.trigger==='PI'));state.payments=state.payments.filter(p=>!p.allocations.some(a=>a.orderId===o.id));o.artwork={current:null,pending:null,history:[],supplierConfirmed:null};o.paymentAuthorizations=[];o.productionWindowStartedAt=null;o.productionStartedAt=null;o.productionCompletedAt=null;o.preproductionSample=null;delete o.processExemptionCutoffAt;o.bulkQc=null;o.shipments=[];o.processExemptions=[];const actor=state.users.find(u=>u.role==='MANAGER'),file=state.files.find(f=>f.orderIds.includes(o.id));return {state,o,actor,file,run(type,p={},who=actor,input=state){return execute(input,{type,payload:{orderId:o.id,...p}},who,{now});},grant(stage='ARTWORK',actions=['PRODUCTION_WINDOW']){return {stage,actions,reason:'Supplier artwork pending; track the production lead-time baseline separately.',ownerId:actor.id,due:'2026-09-18',confirm:true};},payment(){const amount=paymentSchedule(state,o).filter(m=>m.trigger==='PI').reduce((n,m)=>n+m.amount,0);return {date:'2026-09-17',currency:o.currency,amount:major(amount),invoiceRate:'1',inrRate:'90',reference:'EXEMPTION-TEST-PAYMENT',fileIds:[file.id],remarks:'Isolated actual-payment fixture'};}};}
 const get=(f,r)=>r.state.orders.find(o=>o.id===f.o.id);
 test('the artwork exemption delays only artwork for tracking the production window',()=>{
  const f=fixture(),plain=f.run('COMPLETE_INITIAL_PAYMENT',f.payment());
@@ -34,6 +34,25 @@ test('an existing artwork-to-payment grant continues to defer artwork for produc
  assert.ok(p.productionWindowStartedAt);
  assert.deepEqual(p.processExemptions[0].actions,['PAYMENT']);
  assert.ok(paid.state.events.some(e=>e.action==='PROCESS_EXEMPTION_USED'&&e.newValue?.action==='PRODUCTION_WINDOW'));
+});
+
+test('an artwork exemption permits only the selected work after the required initial payment',()=>{
+ const f=fixture();
+ f.o.technicalConfirmation=null;
+ f.o.pi.commitmentConfirmed=false;
+ delete f.o.productionLeadTimeConfirmation;
+ const selected=['TECHNICAL'];
+ const g=f.run('APPROVE_PROCESS_EXEMPTION',f.grant('ARTWORK',selected));
+ const spec={channel:'EMAIL',fileIds:[f.file.id],remarks:'Supplier confirmed technical specifications.'};
+ assert.throws(()=>f.run('CONFIRM_TECHNICAL',spec,f.actor,g.state),/complete the required initial payment/i);
+ const paid=f.run('COMPLETE_INITIAL_PAYMENT',f.payment(),f.actor,g.state);
+ assert.equal(orderProgress(paid.state,get(f,paid),f.actor).action,'technical-confirm');
+ const recorded=f.run('CONFIRM_TECHNICAL',spec,f.actor,paid.state);
+ assert.equal(get(f,recorded).technicalConfirmation.revision,f.o.revision);
+ assert.ok(recorded.state.events.some(e=>e.action==='PROCESS_EXEMPTION_USED'&&e.newValue?.action==='TECHNICAL'));
+ assert.throws(()=>f.run('CONFIRM_PRODUCTION_LEAD_TIME',{confirmed:true},f.actor,recorded.state),/artwork/i);
+ assert.equal(get(f,recorded).productionWindowStartedAt,null);
+ assert.equal(get(f,recorded).artwork.supplierConfirmed,null);
 });
 test('only Manager/Admin may approve or revoke; scope, active profile and confirmation apply',()=>{const f=fixture();for(const role of ['EXECUTIVE','PRODUCT_MANAGER','VIEWER'])assert.throws(()=>f.run('APPROVE_PROCESS_EXEMPTION',f.grant(),{...f.actor,role}),e=>e.code==='FORBIDDEN');for(const actor of [{...f.actor,scopes:[]},{...f.actor,active:false}])assert.throws(()=>f.run('APPROVE_PROCESS_EXEMPTION',f.grant(),actor));for(const change of [p=>p.confirm=false,p=>p.reason='',p=>p.due='2026-09-01',p=>p.ownerId='missing',p=>p.actions=['DISPATCH','unknown'],p=>p.actions=[],p=>p.actions=['PAYMENT','PAYMENT'],p=>p.stage='PAYMENT',p=>p.stage='PI',p=>p.stage='COSTING',p=>p.stage='__proto__']){const p=f.grant();change(p);assert.throws(()=>f.run('APPROVE_PROCESS_EXEMPTION',p));}});
 test('payment proof, exact advance amount, PI approval and duplicate bank references remain required',()=>{const f=fixture(),g=f.run('APPROVE_PROCESS_EXEMPTION',f.grant());for(const change of [p=>p.amount='1',p=>p.fileIds=[],p=>p.reference='']){const p=f.payment();change(p);assert.throws(()=>f.run('COMPLETE_INITIAL_PAYMENT',p,f.actor,g.state));}const missing=structuredClone(g.state);missing.orders.find(o=>o.id===f.o.id).pi.status='VERIFIED';assert.throws(()=>f.run('COMPLETE_INITIAL_PAYMENT',f.payment(),f.actor,missing),/PI/);const duplicate=structuredClone(g.state);duplicate.payments.push({id:'reserved-payment',reference:f.payment().reference,status:'VOID',allocations:[]});assert.throws(()=>f.run('COMPLETE_INITIAL_PAYMENT',f.payment(),f.actor,duplicate),/already exists/);});

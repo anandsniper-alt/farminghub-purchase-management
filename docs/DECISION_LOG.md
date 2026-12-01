@@ -1431,3 +1431,7 @@ Reuse shared branded tables, controls, focus restoration and audited dialogs (UI
 ## Development request ownership
 
 2026-11-28. Development requests belong to the signed-in reporter. Store the reporter ID and name at submission and the acting user on each follow-up. Managers and administrators may review all requests within their application. Each application keeps its own register in its existing SQLite database. The Codex brief is copied on demand.
+
+## LAE Import milestone sequence after PI approval
+
+2026-12-01. For new LAE Import orders, PI approval opens the initial payment step. Confirm supplier artwork next, then technical specifications, then the supplier's production lead time. Treat previously recorded confirmations on the current revision as evidence for their respective stages. Payment records and production baselines retain their original dates.

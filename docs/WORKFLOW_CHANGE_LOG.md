@@ -1323,3 +1323,7 @@ Select Power Weeder or Brush Cutter, click an engine, then compare grade totals 
 ## Record and review development requests
 
 2026-11-28. Choose **Log development** on a signed-in screen and enter a title, description and priority. The form records the reporter and screen. Open **Development requests** to follow your concerns. Managers can select **All requests**, filter by **Reported by**, open a request, add a note or change its status. **Copy Codex brief** copies one request with its context and history for a later development task.
+
+## LAE Import PO timeline after PI approval
+
+2026-12-01. From the approved PI, record the required initial payment under the PO terms. Confirm the supplier's approved artwork, record technical confirmation, then confirm the production lead time. When the agreed terms require no advance, proceed directly to supplier artwork. For orders already in progress, the timeline marks recorded work complete and directs the buyer to the first outstanding milestone.

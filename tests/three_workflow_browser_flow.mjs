@@ -7,7 +7,7 @@ import {ARRIVAL_COST_FIELDS,arrivalCostingStatus} from '../shared/arrival-costin
 import {Store} from '../server/store.mjs';
 import {makeServer} from '../server/index.mjs';
 import {createCleanSeed} from '../shared/clean-seed.mjs';
-import {execute,managerWorkflowStages,orderStatus,financials,initialPaymentStatus,shipmentTotals} from '../shared/domain.mjs';
+import {execute,managerWorkflowStages,orderStatus,financials,initialPaymentStatus,productionLeadTimeConfirmed,shipmentTotals} from '../shared/domain.mjs';
 
 const managerRelaxed=process.argv.includes('--manager-relaxed');
 const managerOnly=managerRelaxed||process.argv.includes('--manager-only');
@@ -93,12 +93,10 @@ async function workflow(config){
  if(!delegated)await login('manager');await action('Approve & issue');check('Authorized actor issued immutable PO revision',order().revisions.length===1);check('Missing approved PLM remains an explicit warning',await page.getByText('PLM specification not available',{exact:false}).count()>0);
  if(current.operator==='exec')await login('exec');
  await response('Supplier PO acknowledgement','supplier-response');check('Supplier acknowledgement retains selected files',order().confirmation.fileIds.length===(config.multiple?2:1));
- await action('Record supplier PI');await fill('number',current.id+'-PI');await files('pi');await page.locator('[name=termsConfirmed]').check();await page.locator('[name=commitmentConfirmed]').check();await submit();await action('Verify PI');
+ await action('Record supplier PI');await fill('number',current.id+'-PI');await files('pi');await page.locator('[name=termsConfirmed]').check();await submit();await action('Verify PI');
  if(current.operator==='exec'&&!false){check('Executive verifies PI but cannot give final approval',order().pi.verifiedBy==='Purchase Executive'&&await page.getByRole('button',{name:'Approve PI',exact:true}).count()===0);await login('manager');}
  await action('Approve PI');check('PI received, verified and approved',order().pi.status==='APPROVED');
  if(current.operator==='exec')await login('exec');
- await response('Technical specification confirmation','technical-response');
- if(managerOnly)check('Purchase Manager records supplier technical confirmation',order().technicalConfirmation?.revision===order().revision);
  await page.locator('.tab[data-action=tab][data-value=items]').click();
  await response('Submit artwork','artwork');
  if(!managerOnly||managerRelaxed){
@@ -113,14 +111,17 @@ async function workflow(config){
  await overview();
  if(advanceStatus.required){
   await action('Complete payment');await select('currency',config.currency);const advance=config.terms==='30-70'?0.3:0.1;await fill('amount',(config.quantity*config.unitPrice*advance).toFixed(2));await fill('invoiceRate','1');await fill('inrRate',config.currency==='CNY'?'12':'85');await fill('reference',current.id+'-ADV');await files('advance');await fill('remarks','Isolated test initial remittance.');await submit();
-  check('Initial payment is recorded with confirmed lead time and supplier artwork still pending',order().pi.commitmentConfirmed&&initialPaymentStatus(store.read(),order()).complete&&!order().artwork.supplierConfirmed);
+  check('Initial payment is recorded before supplier artwork, specifications and lead time',initialPaymentStatus(store.read(),order()).complete&&!order().artwork.supplierConfirmed&&!order().technicalConfirmation&&!productionLeadTimeConfirmed(order()));
  }else{
   check('Credit terms require no initial bank remittance',!store.read().payments.some(p=>p.allocations.some(a=>a.orderId===order().id)));
  }
  if(managerOnly&&!managerRelaxed){await page.locator('.tab[data-action=tab][data-value=items]').click();await recordManagerBoundary();return;}
  await response('Supplier artwork confirmation','artwork-response');
- check('Supplier artwork acknowledgement is retained before sample approval',!!order().artwork.supplierConfirmed&&!order().preproductionSample);
- check('Production lead time starts after applicable payment/commercial gates',!!order().productionWindowStartedAt);await screenshot('commercial');
+ check('Supplier artwork acknowledgement is retained before technical confirmation',!!order().artwork.supplierConfirmed&&!order().technicalConfirmation);
+ await response('Technical specification confirmation','technical-response');
+ check('Technical confirmation is recorded before production lead time',order().technicalConfirmation?.revision===order().revision&&!productionLeadTimeConfirmed(order())&&!order().productionWindowStartedAt);
+ await action('Confirm production lead time');await page.locator('[name=confirmed]').check();await submit();
+ check('The production window starts after lead-time confirmation',productionLeadTimeConfirmed(order())&&!!order().productionWindowStartedAt);await screenshot('commercial');
  await response('Record sample completion','sample');await action('Approve pre-production sample');await select('result','APPROVED');await fill('remarks','Isolated sample approved.');await submit();
  await action('Start bulk production');await fill('remarks','Isolated bulk production start.');await submit();await response('Record bulk QC','bulk-qc');await action('Complete production');await fill('remarks','Isolated production completed after QC.');await submit();check('Sample approval, bulk QC PASS and production completed',order().bulkQc.result==='PASS'&&!!order().productionCompletedAt);
  if(throughProduction){

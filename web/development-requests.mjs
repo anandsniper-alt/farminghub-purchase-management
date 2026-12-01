@@ -48,7 +48,7 @@ const dialogs={
  'new-order':'Create purchase order','edit-draft':'Edit draft purchase order',amendment:'Propose PO revision',
  vendor:'Supplier', 'vendor-edit':'Edit supplier','vendor-request':'Supplier request','vendor-view':'Supplier details',
  'item-edit':'Edit item','price-edit':'Edit price','price-history':'Price history','po-payment-terms':'PO payment terms',
- 'order-payment-terms':'PO payment terms','initial-payment':'Initial payment',payment:'Payment',receipt:'Receipt',
+ 'order-payment-terms':'PO payment terms','initial-payment':'Initial payment','confirm-lead-time':'Confirm production lead time',payment:'Payment',receipt:'Receipt',
  task:'Add task',note:'Log interaction',pi:'Pro forma invoice',shipment:'Shipment','container-book':'Container booking',
  'bulk-qc':'Bulk QC','arrival':'Arrival',document:'Document','payment-plan-edit':'Edit payment plan',
  'po-create':'Create purchase order','po-edit':'Edit purchase order',

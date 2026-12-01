@@ -18,8 +18,8 @@ The user confirmed Purchase Manager/Admin authority and then clarified that bypa
 | Pending early process | Actions that may be expressly permitted |
 | --- | --- |
 | Supplier PO acknowledgement | Record PI, confirm specifications, authorize/record payment |
-| Technical specification confirmation | Submit/confirm artwork, authorize/record payment |
-| Artwork approval and supplier confirmation | Authorize/record payment |
+| Technical specification confirmation | Confirm the production lead time or start its tracking under the approved exception |
+| Artwork approval and supplier confirmation | Confirm specifications, or confirm the production lead time and start its tracking under the approved exception |
 
 A PI-recording permission defers supplier acknowledgement only. It never waives PI verification or PI approval. A payment-only artwork exception never permits production, dispatch or sample QC approval. Sample completion can be recorded honestly before QC review; the actual QC decision remains a separate mandatory step.
 

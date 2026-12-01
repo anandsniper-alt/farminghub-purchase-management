@@ -35,16 +35,18 @@ test('full reported remittance awaiting acknowledgement creates no duplicate fut
  const f=fixture();f.pay('100');const row=f.plan().rows[0];assert.equal(row.futureMinor,0);assert.equal(row.awaitingAcknowledgementMinor,10000);assert.equal(row.status,'AWAITING_ACKNOWLEDGEMENT');assert.equal(f.plan().months.length,0);
 });
 
-test('advance readiness requires current PI lead time and technical confirmation while artwork is pending',()=>{
+test('advance readiness requires the approved current PI and supplier acknowledgement',()=>{
  const f=fixture();
  f.o.artwork={current:null,pending:null,history:[],supplierConfirmed:null};
- assert.equal(f.plan().rows[0].ready,true);
  f.o.pi.commitmentConfirmed=false;
- assert.match(f.plan().rows[0].blockers.join(' '),/supplier production lead time.*current PO revision/i);
- f.o.pi.commitmentConfirmed=true;
  f.o.technicalConfirmation=null;
- assert.match(f.plan().rows[0].blockers.join(' '),/technical specification/i);
- f.o.technicalConfirmation={revision:f.o.revision};
+ assert.equal(f.plan().rows[0].ready,true);
+ f.o.pi.revision--;
+ assert.match(f.plan().rows[0].blockers.join(' '),/current PO revision/i);
+ f.o.pi.revision++;
+ f.o.pi.status='VERIFIED';
+ assert.match(f.plan().rows[0].blockers.join(' '),/approve the PI/i);
+ f.o.pi.status='APPROVED';
  f.o.confirmation=null;
  assert.match(f.plan().rows[0].blockers.join(' '),/supplier PO acknowledgement/i);
 });
