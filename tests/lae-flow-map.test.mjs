@@ -17,10 +17,12 @@ test('process map is role scoped and renders no protected order data for an out-
  const ui=createLaeFlowUI({context:()=>context,empty:s=>s,visibleOrders:()=>{throw Error('Must not access order data');}});
  assert.equal(ui.page(),'LAE Import access is required.');
 });
-test('the flow map follows PI, advance, artwork, technical confirmation and lead time',()=>{
+test('the LAE flow map goes from issue to PI, advance, artwork, specifications and lead time',()=>{
  const sequence=LAE_FLOW_EDGES.filter(e=>e.kind==='sequence').map(e=>e.from+'>'+e.to);
- for(const edge of ['pi>advance','advance>artwork','artwork>technical','technical>lead-confirm','lead-confirm>lead'])assert.ok(sequence.includes(edge),edge);
+ for(const edge of ['issue>pi','pi>advance','advance>artwork','artwork>technical','technical>lead-confirm','lead-confirm>lead'])assert.ok(sequence.includes(edge),edge);
  for(const edge of ['pi>technical','lead-confirm>advance','artwork>advance'])assert.ok(!sequence.includes(edge),edge);
+ assert.ok(!LAE_FLOW_NODES.some(n=>n.id==='ack'||n.source.includes('CONFIRM_SUPPLIER')));
+ assert.ok(LAE_FLOW_EDGES.some(e=>e.from==='revision'&&e.to==='pi'&&e.kind==='exception'));
  assert.ok(LAE_FLOW_EDGES.some(e=>e.from==='pi'&&e.to==='artwork'&&e.label.includes('no initial advance')));
 });
 test('source evidence for central loading audit findings still matches the implemented branches',()=>{

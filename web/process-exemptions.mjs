@@ -1,11 +1,11 @@
 import {softwareReference} from '../shared/references.mjs';
-import {STAGES,canEdit,canPerformApproval,initialPaymentStatus,initialPaymentGateBlockers,productionLeadTimeConfirmed,productionLeadTimeGateBlockers,technicalConfirmationGateBlockers,supplierArtworkPaymentPending,shipmentTotals,scopeAllowed} from '../shared/domain.mjs';
+import {STAGES,canEdit,canPerformApproval,initialPaymentStatus,initialPaymentGateBlockers,productionLeadTimeConfirmed,productionLeadTimeGateBlockers,productionWindowMayStart,technicalConfirmationGateBlockers,supplierArtworkPaymentPending,shipmentTotals,scopeAllowed} from '../shared/domain.mjs';
 import {shippingDocReadiness} from '../shared/shipping.mjs';
 import {arrivalCostingStatus} from '../shared/arrival-costing.mjs';
 import {PROCESS_EXEMPTIONS,PROCESS_ACTIONS,processGateDone,activeProcessExemptions,pendingProcessExemptions,canManageExemptions,processExemptionWindowOpen} from '../shared/process-exemptions.mjs';
 export const laePoStages=STAGES.slice(0,STAGES.findIndex(([key])=>key==='BOOKING')).flatMap(([key,label])=>{
  if(key==='SPEC_CONFIRM')return [['PAYMENT','Initial payment'],['ARTWORK','Supplier artwork confirmation'],[key,label],['LEAD_TIME_CONFIRMED','Production lead time confirmed']];
- if(['ARTWORK','PAYMENT'].includes(key))return [];
+ if(['CONFIRM','ARTWORK','PAYMENT'].includes(key))return [];
  return [[key,key==='LEAD_TIME'?'Production window started':label]];
 });
 const stagesFor=o=>o.scope==='LAE_IMPORT'?laePoStages:STAGES;
@@ -33,7 +33,8 @@ function page(o,stages=stagesFor(o)){return '<section class="panel">'+ph('Proces
 function actualActions(o,stage){
  const {state,user}=context(),edit=canEdit(user,o),lae=o.scope==='LAE_IMPORT',approve=c=>canPerformApproval(user,c,o.scope,null,state,o),b=(label,a)=>button(label,a,{id:o.id},'small primary');
  let out='';
- if(stage==='CONFIRM'&&edit&&o.revisions.length)out=b('Record supplier reply','supplier');
+ if(stage==='CONFIRM'&&!lae&&edit&&o.revisions.length)out=b('Record supplier reply','supplier');
+ if(stage==='PI_RECEIVED'&&lae&&edit&&o.revisions.length)out=b('Record supplier PI','pi');
  if(stage==='SPEC_CONFIRM'&&edit&&o.pi?.status==='APPROVED'&&(!lae||!technicalConfirmationGateBlockers(state,o).length))out=b('Record technical confirmation','technical-confirm');
  if(stage==='LEAD_TIME_CONFIRMED'&&edit&&!o.manualClosed&&!productionLeadTimeGateBlockers(state,o).length)out=b('Confirm production lead time','confirm-lead-time');
  if(stage==='ARTWORK'){
@@ -42,7 +43,9 @@ function actualActions(o,stage){
   if(edit&&!o.artwork.pending&&mayPrepare)out+=b(o.artwork.current?'Revise artwork':'Upload artwork','artwork');
   if(edit&&o.artwork.current&&!o.artwork.pending&&(!lae||(mayPrepare&&!supplierArtworkPaymentPending(state,o))))out+=b('Record supplier artwork reply','artwork-confirm');
  }
- if(['SAMPLE','SAMPLE_DONE'].includes(stage)&&o.productionWindowStartedAt&&!o.productionStartedAt){
+ const sampleStage=['SAMPLE','SAMPLE_DONE'].includes(stage);
+ const opensWindow=(sampleStage||stage==='LEAD_TIME')&&productionWindowMayStart(state,o);
+ if((sampleStage&&o.productionWindowStartedAt||opensWindow)&&!o.productionStartedAt){
   if(edit&&o.preproductionSample?.status!=='APPROVED'&&(!lae||productionLeadTimeConfirmed(o)))out+=b('Record sample completion','preprod-sample');
   if(o.preproductionSample&&['COMPLETED','REJECTED'].includes(o.preproductionSample.status)&&approve('APPROVE_PREPRODUCTION_SAMPLE'))out+=b('Review sample','approve-preprod-sample');
  }
@@ -62,6 +65,11 @@ const leadDate=stage==='LEAD_TIME_CONFIRMED'&&productionLeadTimeConfirmationDate
 const blockers=st.done||o.scope!=='LAE_IMPORT'?[]:stage==='LEAD_TIME_CONFIRMED'?productionLeadTimeGateBlockers(state,o):stage==='SPEC_CONFIRM'?technicalConfirmationGateBlockers(state,o):[];
 if(!st.done&&o.scope==='LAE_IMPORT'&&stage==='SAMPLE'&&o.productionWindowStartedAt&&!productionLeadTimeConfirmed(o))blockers.push('Confirm the current supplier production lead time before recording the sample or approving sample QC.');
 return {title:stageTitle(o,d.stage)||'Process',sub:o.number,wide:true,submit:null,body:badge(st.label,st.done?'green':'amber')+'<p>'+esc(concept)+'</p>'+(leadDate?'<p>'+esc(o.productionDays)+' days · '+esc(dt(leadDate))+'</p>':'')+(blockers.length?note(esc(blockers[0]),'warn'):'')+(!st.done?'<div class="flex wrap">'+actualActions(o,stage)+'</div>':'')+'<div class="gap"></div>'+button('Open related page','process-open',{id:o.id,tab:processTabs[d.stage]},'small ghost')+(!st.done&&def&&canManageExemptions(user,o)&&processExemptionWindowOpen(o)&&o.revisions.length?button('Approve bypass / exemption','process-grant',{id:o.id,stage},'small primary'):'')+(!def?note('This stage cannot be bypassed. Pre-production sample QC and all later stages are mandatory; financial and identity controls also remain required.'):'')+'<div class="gap"></div>'+history(o,stage)};}
-function action(a,d){if(!a.startsWith('process-'))return false;if(a==='process-open')openTab(d.tab);else showDialog(a,d);return true;}
+function action(a,d){
+ if(!a.startsWith('process-'))return false;
+ if(d.stage==='CONFIRM'&&context().state.orders.find(o=>o.id===d.id)?.scope==='LAE_IMPORT')return true;
+ if(a==='process-open')openTab(d.tab);else showDialog(a,d);
+ return true;
+}
 async function submit(t,d,form){const f=new FormData(form);return command(t==='process-revoke'?'REVOKE_PROCESS_EXEMPTION':'APPROVE_PROCESS_EXEMPTION',{orderId:d.id,exemptionId:d.exemption,stage:d.stage,shipmentId:f.get('shipmentId'),actions:f.getAll('actions'),reason:f.get('reason'),ownerId:f.get('ownerId'),due:f.get('due'),confirm:f.get('confirm')==='on'},{message:t==='process-revoke'?'Exemption revoked.':'Exemption approved; unfinished work remains pending.'});}
 return {page,pending,modal,action,submit};}

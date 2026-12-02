@@ -2,7 +2,7 @@ import {ARRIVAL_COST_FIELDS} from '../shared/arrival-costing.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSeed} from '../shared/seed.mjs';
-import {APPROVAL_STAGES,approvalRoles,APPROVAL_ROLES,canPerformApproval,canApprove,canProductApprove,canEdit,execute,TERMS,orderTotal,orderStatus,financials,paymentSchedule,initialPaymentStatus,productionLeadTimeConfirmed,flagsFor,shipmentTotals,proportionalSlices,toMinor,toRate,convertMinor,previewImport,major,currentApprovedPrice,priceVarianceForLine} from '../shared/domain.mjs';
+import {APPROVAL_STAGES,approvalRoles,APPROVAL_ROLES,canPerformApproval,canApprove,canProductApprove,canEdit,execute,TERMS,orderTotal,orderStatus,financials,paymentSchedule,initialPaymentStatus,initialPaymentGateBlockers,productionLeadTimeConfirmed,technicalConfirmationGateBlockers,flagsFor,shipmentTotals,proportionalSlices,toMinor,toRate,convertMinor,previewImport,major,currentApprovedPrice,priceVarianceForLine} from '../shared/domain.mjs';
 import {previewTrackingImport,previewRateImport,rateVariance,freightTrendFor,shippingDocReadiness} from '../shared/shipping.mjs';
 const TODAY='2026-09-11';
 
@@ -69,7 +69,7 @@ function fixture(nowDay=TODAY){let state=createSeed(TODAY),serial=0;state={...st
  const draft=(extra={})=>run('CREATE_ORDER',{number:'TEST-'+(++serial),vendorId:base.vendorId,buyerId:role('EXECUTIVE').id,currency:'USD',paymentTerms:TERMS[0],productionDays:30,productionOverrideReason:'Supplier order commitment.',planningTat:60,routeId:state.routes[0].id,requestedPortDate:'2026-10-25',lines:[{itemId:item.id,quantity:100,unitPrice:'100.00',specId:base.specifications[0].id}],...extra}).id;
  const issue=id=>{run('SUBMIT_ORDER',{orderId:id});run('APPROVE_ORDER',{orderId:id});};
  const confirm=id=>run('CONFIRM_SUPPLIER',{orderId:id,channel:'EMAIL',remarks:'Supplier accepted this version.',fileId:file([id])});
- const pi=id=>{if(get(id).confirmation?.revision!==get(id).revision)confirm(id);run('RECORD_PI',{orderId:id,number:'PI-'+(++serial),date:TODAY,currency:get(id).currency,amount:major(orderTotal(get(id))),quantity:shipmentTotals(get(id)).required,termsConfirmed:true,fileId:file([id])});run('VERIFY_PI',{orderId:id});run('APPROVE_PI',{orderId:id});};
+ const pi=id=>{run('RECORD_PI',{orderId:id,number:'PI-'+(++serial),date:TODAY,currency:get(id).currency,amount:major(orderTotal(get(id))),quantity:shipmentTotals(get(id)).required,termsConfirmed:true,fileId:file([id])});run('VERIFY_PI',{orderId:id});run('APPROVE_PI',{orderId:id});};
  const technical=(id,day=nowDay)=>run('CONFIRM_TECHNICAL',{orderId:id,channel:'EMAIL',remarks:'Supplier confirmed current technical package.',fileId:file([id])},role('MANAGER'),day);
  const artwork=id=>{run('SUBMIT_ARTWORK',{orderId:id,fileId:file([id]),remarks:'Brand artwork supplied.'});run('APPROVE_ARTWORK',{orderId:id},role('PRODUCT_MANAGER'));};
  const confirmArtwork=(id,day=nowDay)=>run('CONFIRM_ARTWORK',{orderId:id,fileId:file([id]),remarks:'Artwork accepted.'},role('MANAGER'),day);
@@ -121,10 +121,10 @@ test('one vendor per base and operational brand mapping cannot be bypassed',()=>
 test('new pending technical revision raises issue gate; previous approved policy never permits pending spec',()=>{const f=fixture(),id=f.draft();f.run('SAVE_SPEC',{baseId:f.base.id,version:'1.2',reason:'Update',description:'Full specification'});rejects(f,'SUBMIT_ORDER',{orderId:id},/pending/);f.run('SAVE_SETTINGS',{allowPreviousApprovedSpec:true},f.role('ADMIN'));f.run('SUBMIT_ORDER',{orderId:id});});
 test('missing planning TAT and unapproved spec prevent PO issue',()=>{const f=fixture(),id=f.draft({planningTat:null});rejects(f,'SUBMIT_ORDER',{orderId:id},/Total planned days to India port/);});
 test('supplier blacklist prevents a new PO but existing open order remains readable',()=>{const f=fixture(),id=f.draft();f.issue(id);f.run('SAVE_VENDOR',{...f.state.vendors.find(v=>v.id===f.base.vendorId),status:'BLACKLISTED'});assert.ok(f.get(id));assert.throws(()=>f.draft(),/active/i);});
-test('supplier PI quantity / currency / value discrepancies block verification',()=>{const f=fixture(),id=f.draft();f.issue(id);f.confirm(id);f.run('RECORD_PI',{orderId:id,number:'MISMATCH',date:TODAY,currency:'USD',amount:'99.00',quantity:100,termsConfirmed:true,commitmentConfirmed:true,fileId:f.file([id])});rejects(f,'VERIFY_PI',{orderId:id},/value differs/);});
-test('PI requires evidence, purchase verification and manager approval in that order',()=>{const f=fixture(),id=f.draft();f.issue(id);f.confirm(id);rejects(f,'APPROVE_PI',{orderId:id},/verification/);rejects(f,'RECORD_PI',{orderId:id,number:'PI',date:TODAY,currency:'USD',amount:'10000',quantity:100},/evidence|attachment/i);});
+test('supplier PI quantity / currency / value discrepancies block verification',()=>{const f=fixture(),id=f.draft();f.issue(id);f.run('RECORD_PI',{orderId:id,number:'MISMATCH',date:TODAY,currency:'USD',amount:'99.00',quantity:100,termsConfirmed:true,commitmentConfirmed:true,fileId:f.file([id])});rejects(f,'VERIFY_PI',{orderId:id},/value differs/);});
+test('PI requires evidence, purchase verification and manager approval in that order',()=>{const f=fixture(),id=f.draft();f.issue(id);rejects(f,'APPROVE_PI',{orderId:id},/verification/);rejects(f,'RECORD_PI',{orderId:id,number:'PI',date:TODAY,currency:'USD',amount:'10000',quantity:100},/evidence|attachment/i);});
 test('PI verification checks commercial terms without confirming the supplier lead time',()=>{
- const f=fixture(),id=f.draft();f.issue(id);f.confirm(id);
+ const f=fixture(),id=f.draft();f.issue(id);
  const pi={orderId:id,number:'LEAD-TIME-PI',date:TODAY,currency:'USD',amount:'10000',quantity:100,termsConfirmed:true,fileId:f.file([id])};
  f.run('RECORD_PI',{...pi,termsConfirmed:false,commitmentConfirmed:true});
  assert.equal(productionLeadTimeConfirmed(f.get(id)),false);
@@ -141,7 +141,34 @@ test('one bank remittance allocates exactly across multiple original orders',()=
 test('remittance allocations must exactly equal the bank amount',()=>{const f=fixture(),id=f.draft();f.issue(id);f.commercial(id);f.run('AUTHORIZE_PAYMENT',{orderId:id,termIndex:0});rejects(f,'RECORD_PAYMENT',{reference:'BAD-SUM',date:TODAY,currency:'USD',amount:'6000',inrRate:'85',fileId:f.file([id]),allocations:[{orderId:id,termIndex:0,amount:'3000'}]},/equal/);});
 test('RMB invoice and USD remittance retain supplier-realized shortfall on the original order',()=>{const f=fixture(),id=f.draft({currency:'CNY'});f.issue(id);f.commercial(id);f.run('AUTHORIZE_PAYMENT',{orderId:id,termIndex:0});const p=f.run('RECORD_PAYMENT',{reference:'RMB-USD',date:TODAY,currency:'USD',amount:'500',inrRate:'85',fileId:f.file([id]),allocations:[{orderId:id,termIndex:0,amount:'500',invoiceRate:'6'}]}).id;const a=f.state.payments.find(p0=>p0.id===p).allocations[0];f.run('ACKNOWLEDGE_PAYMENT',{paymentId:p,allocationId:a.id,realizedAmount:'2980',supplierRate:'5.96',fileId:f.file([id]),remarks:'Bank realized shortfall.'});const fin=financials(f.state,f.get(id));assert.equal(fin.reported,300000);assert.equal(fin.realized,298000);assert.equal(fin.balance,702000);});
 test('duplicate bank reference is blocked and void is visible, not a bank reversal',()=>{const f=fixture(),id=f.draft();f.issue(id);f.commercial(id);const p=f.pay(id);const pay=f.state.payments[0];rejects(f,'RECORD_PAYMENT',{reference:pay.reference,date:TODAY,currency:'USD',amount:'1',inrRate:'85',fileId:f.file([id]),allocations:[{orderId:id,termIndex:0,amount:'1'}]},/Duplicate|already exists/i);f.run('VOID_PAYMENT',{paymentId:p,remarks:'Duplicate external report corrected.'});assert.equal(f.state.payments[0].status,'VOID');assert.equal(financials(f.state,f.get(id)).reported,0);assert.ok(f.state.events.some(e=>e.action==='PAYMENT_VOIDED'));});
-test('PI cannot be recorded before supplier PO acknowledgement',()=>{const f=fixture(),id=f.draft();f.issue(id);rejects(f,'RECORD_PI',{orderId:id,number:'PI-EARLY',date:TODAY,currency:'USD',amount:'10000',quantity:100,termsConfirmed:true,commitmentConfirmed:true,fileId:f.file([id])},/acknowledgement/i);f.confirm(id);f.pi(id);assert.equal(f.get(id).pi.status,'APPROVED');});
+test('new and previously waiting LAE Import orders can proceed directly from PO issue to PI',()=>{
+ for(const legacyStatus of [false,true]){
+  const f=fixture(),id=f.draft();
+  const pi={orderId:id,number:'PI-DIRECT',date:TODAY,currency:'USD',amount:'10000',quantity:100,termsConfirmed:true,fileId:f.file([id])};
+  rejects(f,'RECORD_PI',pi,/issue the PO first/i);
+  f.issue(id);
+  if(legacyStatus)f.get(id).status='AWAITING_ACK';
+  const before=structuredClone(f.get(id).confirmation);
+  assert.equal(orderStatus(f.get(id),f.state),'AWAITING_PI');
+  f.run('RECORD_PI',pi);
+  assert.equal(orderStatus(f.get(id),f.state),'PI_REVIEW');
+  rejects(f,'APPROVE_PI',{orderId:id},/verification/);
+  f.run('VERIFY_PI',{orderId:id});
+  f.run('APPROVE_PI',{orderId:id});
+  assert.equal(orderStatus(f.get(id),f.state),'AWAITING_PAYMENT');
+  assert.deepEqual(f.get(id).confirmation,before);
+  assert.ok(!flagsFor(f.state,f.get(id),TODAY).some(flag=>[id+'-confirm',id+'-po-ack'].includes(flag.id)));
+  assert.ok(!f.state.events.some(event=>event.action==='SUPPLIER_CONFIRMED'));
+ }
+});
+
+test('shared order helpers still require current PO acknowledgement outside LAE Import',()=>{
+ const f=fixture(),id=f.draft();f.issue(id);f.pi(id);
+ const order={...f.get(id),scope:'UTILITY_DOMESTIC'};
+ assert.equal(orderStatus(order,f.state),'AWAITING_ACK');
+ assert.ok(initialPaymentGateBlockers(order).some(blocker=>/PO acknowledgement/i.test(blocker)));
+ assert.match(technicalConfirmationGateBlockers(f.state,order)[0],/acknowledgement of the current PO/i);
+});
 test('advance authorization and remittance use the approved current PI before artwork, specifications or lead time',()=>{
  const f=fixture(),id=f.draft();f.issue(id);f.pi(id);
  const orderId=id,termIndex=0,amount=major(paymentSchedule(f.state,f.get(id))[0].amount),fileId=f.file([id]);
@@ -215,6 +242,29 @@ test('current historical artwork remains valid while an unpaid PO follows the re
  assert.equal(productionLeadTimeConfirmed(f.get(id)),true);
  assert.equal(f.get(id).productionWindowStartedAt,TODAY);
 });
+test('a ready retained LAE order starts its missing baseline when the actual sample is recorded',()=>{
+ const f=fixture(),id=f.draft(),later='2026-09-24';
+ f.issue(id);f.commercial(id);f.pay(id);f.readyProduction(id);
+ const o=f.get(id);
+ assert.equal(initialPaymentStatus(f.state,o).completedAt,TODAY);
+ Object.assign(o,{productionWindowStartedAt:null,productionDue:null,baselineProductionDue:null});
+ f.state.events=f.state.events.filter(e=>!(e.entityId===id&&e.action==='PRODUCTION_LEAD_TIME_STARTED'));
+ const legacy=structuredClone(f.state);
+ o.technicalConfirmation=null;
+ rejects(f,'RECORD_PREPRODUCTION_SAMPLE',{orderId:id,remarks:'Sample received.'},/production lead-time start/);
+ f.state=legacy;
+ assert.equal(orderStatus(f.get(id),f.state),'SAMPLE_REQUIRED');
+ rejects(f,'RECORD_PREPRODUCTION_SAMPLE',{orderId:id,remarks:''},/remarks/);
+ f.run('RECORD_PREPRODUCTION_SAMPLE',{orderId:id,remarks:'Sample received.'},f.role('MANAGER'),later);
+ assert.equal(f.get(id).productionWindowStartedAt,TODAY);
+ assert.equal(f.get(id).baselineProductionDue,'2026-10-11');
+ assert.equal(f.get(id).preproductionSample.completedAt.slice(0,10),later);
+ assert.equal(f.get(id).confirmation,undefined);
+ assert.deepEqual(f.state.payments,legacy.payments);
+ const actions=f.state.events.slice(legacy.events.length).map(e=>e.action);
+ assert.deepEqual(actions,['PRODUCTION_LEAD_TIME_STARTED','PREPRODUCTION_SAMPLE_COMPLETED']);
+});
+
 test('replacing the PI requires a fresh lead-time confirmation and keeps the production baseline',()=>{
  const f=fixture(),id=f.draft();f.issue(id);f.commercial(id);f.pay(id);f.readyProduction(id);
  const original=structuredClone(f.get(id)),paid=structuredClone(f.state.payments);
@@ -250,7 +300,7 @@ test('commitment revisions preserve the initial production baseline',()=>{const 
 test('artwork requires Product Manager approval and leaves technical/issued PO versions unchanged',()=>{const f=fixture(),id=f.draft();f.issue(id);f.pi(id);const snap=structuredClone(f.get(id).revisions);f.run('SUBMIT_ARTWORK',{orderId:id,remarks:'New decals',fileId:f.file([id])});rejects(f,'APPROVE_ARTWORK',{orderId:id},/Product Manager/,f.role('EXECUTIVE'));f.run('APPROVE_ARTWORK',{orderId:id},f.role('PRODUCT_MANAGER'));assert.equal(f.get(id).revision,0);assert.deepEqual(f.get(id).revisions,snap);assert.equal(f.get(id).artwork.current.label,'A1');});
 test('partial shipments cannot over-allocate PO quantities',()=>{const f=fixture(),id=f.draft();f.issue(id);f.produce(id);f.shipment(id,60);assert.throws(()=>f.shipment(id,50),/remaining|unallocated balance/i);assert.equal(shipmentTotals(f.get(id)).allocated,60);});
 test('no separate pre-dispatch QC gate remains in the current shipping workflow',()=>{const f=fixture(),id=f.draft();f.issue(id);f.produce(id);const sid=f.shipment(id);f.bookRelease(id,sid);assert.deepEqual(shippingDocReadiness(f.get(id),f.get(id).shipments.find(s=>s.id===sid)).sort(),['COMMERCIAL_INVOICE','PACKING_LIST']);});
-test('loaded-on-vessel is blocked by missing commercial invoice / packing list, not pre-dispatch QC',()=>{const f=fixture(),id=f.draft();f.issue(id);f.produce(id);const sid=f.shipment(id);f.bookRelease(id,sid);rejects(f,'DISPATCH_SHIPMENT',{orderId:id,shipmentId:sid,date:TODAY,vessel:'TEST VESSEL',voyage:'V001',remarks:'Dispatch'},/documents/i);f.ready(id,sid);f.dispatch(id,sid);assert.ok(f.get(id).shipments.find(s=>s.id===sid).actualDeparture);});
+test('loaded-on-vessel is blocked by missing commercial invoice / packing list, not pre-dispatch QC',()=>{const f=fixture(),id=f.draft();f.issue(id);f.produce(id);const sid=f.shipment(id);f.bookRelease(id,sid);rejects(f,'DISPATCH_SHIPMENT',{orderId:id,shipmentId:sid,date:TODAY,vessel:'TEST VESSEL',voyage:'V001',remarks:'Dispatch'},/documents/i);f.ready(id,sid);f.dispatch(id,sid);assert.ok(f.get(id).shipments.find(s=>s.id===sid).actualDeparture);assert.equal(f.get(id).preproductionSample.status,'APPROVED');assert.equal(f.get(id).confirmation,undefined);assert.ok(!f.state.events.some(e=>e.action==='SUPPLIER_CONFIRMED'));});
 test('before-shipment payment is checked only against the allocated shipment obligation',()=>{const f=fixture(),id=f.draft();f.issue(id);f.produce(id);const sid=f.shipment(id,40);f.ready(id,sid);f.dispatch(id,sid);assert.equal(shipmentTotals(f.get(id)).departed,40);assert.equal(financials(f.state,f.get(id)).reported,300000);assert.equal(orderStatus(f.get(id)),'IN_TRANSIT');});
 test('final BL date derives the shipment credit due date without changing its original trigger',()=>{const f=fixture(),id=f.draft({paymentTerms:TERMS.find(t=>t.id==='30-70-bl60')});f.issue(id);f.produce(id);const sid=f.shipment(id);f.ready(id,sid);f.dispatch(id,sid);f.run('RECORD_BL',{orderId:id,shipmentId:sid,number:'FINAL-1',date:TODAY,fileId:f.file([id])});assert.equal(paymentSchedule(f.state,f.get(id)).find(m=>m.trigger==='BL').due,'2026-11-10');});
 
@@ -280,7 +330,25 @@ test('BL loading date still requires a valid non-future date, evidence and autho
 test('port arrival closes physical workflow but not the unpaid financial balance',()=>{const f=fixture(),id=f.draft({paymentTerms:TERMS.find(t=>t.id==='credit60')});f.issue(id);f.produce(id);const sid=f.shipment(id);f.ready(id,sid);f.dispatch(id,sid);f.postVessel(id,sid);f.run('ARRIVE_SHIPMENT',{orderId:id,shipmentId:sid,date:TODAY,remarks:'Port event captured'});assert.equal(orderStatus(f.get(id)),'PORT_ARRIVED');assert.equal(financials(f.state,f.get(id)).status,'UNPAID');assert.ok(f.get(id).operationalClosedAt);});
 test('future actual departure / arrival dates cannot fake a completed milestone',()=>{const f=fixture(),id=f.draft();f.issue(id);f.produce(id);const sid=f.shipment(id);f.ready(id,sid);rejects(f,'DISPATCH_SHIPMENT',{orderId:id,shipmentId:sid,date:'2026-10-01',vessel:'TEST VESSEL',voyage:'V001',remarks:'Future dispatch'},/future/);});
 test('new artwork revision requires renewed supplier artwork confirmation before vessel loading',()=>{const f=fixture(),id=f.draft();f.issue(id);f.produce(id);const sid=f.shipment(id);f.ready(id,sid);f.run('SUBMIT_ARTWORK',{orderId:id,fileId:f.file([id]),remarks:'Revised carton.'});f.run('APPROVE_ARTWORK',{orderId:id},f.role('PRODUCT_MANAGER'));assert.equal(f.get(id).artwork.supplierConfirmed,null);rejects(f,'DISPATCH_SHIPMENT',{orderId:id,shipmentId:sid,date:TODAY,vessel:'TEST VESSEL',voyage:'V001',remarks:'Dispatch'},/artwork/i);f.run('CONFIRM_ARTWORK',{orderId:id,fileId:f.file([id]),remarks:'Supplier accepted revised artwork.'});f.dispatch(id,sid);assert.ok(f.get(id).shipments[0].actualDeparture);});
-test('PO amendments preserve earlier issue, require renewed confirmation and re-verify PI',()=>{const f=fixture(),id=f.draft();f.issue(id);f.pi(id);f.confirm(id);const snap=structuredClone(f.get(id).revisions[0]);const l=f.get(id).lines[0];f.run('PROPOSE_AMENDMENT',{orderId:id,reason:'Packing improved.',lines:[{...l,artworkNotes:'New brand packing requirement'}]});f.run('APPROVE_AMENDMENT',{orderId:id});assert.equal(f.get(id).revision,1);assert.deepEqual(f.get(id).revisions[0],snap);assert.equal(f.get(id).confirmation,null);assert.equal(f.get(id).pi.status,'REVERIFY');});
+test('LAE Import amendments retain the old PO acknowledgement and require PI re-verification only',()=>{
+ const f=fixture(),id=f.draft();f.issue(id);f.pi(id);f.confirm(id);
+ const original=structuredClone(f.get(id)),audit=f.state.events.find(event=>event.action==='SUPPLIER_CONFIRMED');
+ const line=original.lines[0];
+ f.run('PROPOSE_AMENDMENT',{orderId:id,reason:'Packing improved.',lines:[{...line,artworkNotes:'New brand packing requirement'}]});
+ f.run('APPROVE_AMENDMENT',{orderId:id});
+ assert.equal(f.get(id).revision,1);
+ assert.deepEqual(f.get(id).revisions[0],original.revisions[0]);
+ assert.deepEqual(f.get(id).confirmation,original.confirmation);
+ assert.deepEqual(f.get(id).documents,original.documents);
+ assert.deepEqual(f.state.events.filter(event=>event.action==='SUPPLIER_CONFIRMED'),[audit]);
+ assert.equal(f.get(id).pi.status,'REVERIFY');
+ assert.equal(orderStatus(f.get(id),f.state),'PI_REVIEW');
+ f.run('VERIFY_PI',{orderId:id});
+ f.run('APPROVE_PI',{orderId:id});
+ assert.equal(f.get(id).pi.revision,1);
+ assert.equal(f.get(id).confirmation.revision,0);
+ assert.equal(orderStatus(f.get(id),f.state),'AWAITING_PAYMENT');
+});
 test('short close cannot mask unresolved physical shipments and does not write off finance',()=>{const f=fixture(),id=f.draft();f.issue(id);f.commercial(id);for(const [i,m] of f.get(id).paymentTerms.steps.entries())if(m.trigger==='PI')f.pay(id,i);f.readyProduction(id);f.approveSample(id);f.run('START_PRODUCTION',{orderId:id,date:TODAY,remarks:'Started for allocation test.'});const sid=f.shipment(id,60);rejects(f,'SHORT_CLOSE_ORDER',{orderId:id,reason:'Other',remarks:'Cannot finish'},/shipment/);f.run('CANCEL_SHIPMENT',{orderId:id,shipmentId:sid,remarks:'Cancelled allocation for short-closure test.'});f.run('SHORT_CLOSE_ORDER',{orderId:id,reason:'Other',remarks:'Cancelled remaining requirement.'});assert.equal(orderStatus(f.get(id)),'SHORT_CLOSED');assert.ok(financials(f.state,f.get(id)).balance>0);});
 test('follow-up closure records outcome, contact, remarks and next weekly occurrence',()=>{const f=fixture(),id=f.draft();f.issue(id);const task=f.get(id).tasks[0];rejects(f,'COMPLETE_FOLLOWUP',{orderId:id,taskId:task.id},/contact|outcome|remarks|communication/i);f.run('COMPLETE_FOLLOWUP',{orderId:id,taskId:task.id,contact:'Supplier contact',method:'Email',outcome:'On schedule',remarks:'Confirmed factory commitment.',nextDue:'2026-09-18'});assert.equal(f.get(id).tasks.filter(t=>!t.completedAt).length,1);assert.ok(f.get(id).tasks.find(t=>t.id===task.id).completedAt);});
 test('correction notes link the original event; history cannot be deleted through commands',()=>{const f=fixture(),id=f.draft();f.issue(id);const before=structuredClone(f.state.events);f.run('ADD_NOTE',{orderId:id,remarks:'Correction explanation',correctsEventId:before[0].id});assert.deepEqual(f.state.events.slice(0,before.length),before);assert.equal(f.state.events.at(-1).newValue.correctionOf,before[0].id);rejects(f,'DELETE_EVENT',{orderId:id,eventId:before[0].id},/Unknown|Unsupported/);});

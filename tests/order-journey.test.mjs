@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSeed} from '../shared/seed.mjs';
-import {execute,paymentSchedule,major,formatMoney} from '../shared/domain.mjs';
+import {execute,paymentSchedule,initialPaymentStatus,major,formatMoney} from '../shared/domain.mjs';
 import {orderProgress,orderJourney} from '../shared/order-progress.mjs';
 import {renderOrderJourney} from '../web/order-journey.mjs';
 import {createProcessUI,laePoStages,processStageStates} from '../web/process-exemptions.mjs';
@@ -73,12 +73,43 @@ test('read-only journey preserves all source records and escapes user content',(
  assert.match(html,/Payment & shipment progress/);assert.ok(html.includes('&lt;img'));assert.ok(!html.includes('<script>'));assert.deepEqual(state,original);
 });
 
+test('issued LAE Import orders go to PI and omit supplier acknowledgement from active processes',()=>{
+ const state=fresh(),{o,user}=prepare(state);
+ o.confirmation=null;
+ o.pi=null;
+ assert.equal(orderProgress(state,o,user).action,'pi');
+ const phases=laePoStages.map(([key])=>key);
+ assert.deepEqual(phases.slice(phases.indexOf('PO'),phases.indexOf('PI')+1),['PO','PI_RECEIVED','PI']);
+ assert.ok(!phases.includes('CONFIRM'));
+
+ const processUI=createProcessUI({context:()=>({state,user}),esc:String,button:(label,action,{stage})=>`<button data-action="${action}" data-stage="${stage}">${label}</button>`,badge:String,ph:String});
+ const html=processUI.page(o);
+ assert.match(html,/data-stage="PO"[\s\S]*data-stage="PI_RECEIVED"[\s\S]*data-stage="PI"/);
+ assert.doesNotMatch(html,/data-stage="CONFIRM"/);
+ const otherScope={...o,scope:'LAE_DOMESTIC'};
+ assert.equal(orderProgress(state,otherScope,user).action,'supplier');
+ assert.match(processUI.page(otherScope),/data-stage="CONFIRM"/);
+});
+
+test('the LAE shipment journey has the same readiness with and without legacy acknowledgement',()=>{
+ const state=fresh(),{o}=prepare(state);
+ const history=structuredClone(o.confirmation);
+ assert.ok(history.fileId);
+ const before=orderJourney(state,o);
+ assert.ok(!before.shipments[0].blockers.includes('Confirm the current PO with the supplier.'));
+ assert.deepEqual(o.confirmation,history);
+ o.confirmation=null;
+ assert.deepEqual(orderJourney(state,o),before);
+ const otherScope={...o,scope:'LAE_DOMESTIC'};
+ assert.ok(orderJourney(state,otherScope).shipments[0].blockers.includes('Confirm the current PO with the supplier.'));
+});
+
 test('LAE purchase guidance proceeds from PI through advance, supplier artwork, specifications and lead time',()=>{
  const state=fresh(),{o,user}=prepare(state);
  const phases=laePoStages.map(([key])=>key);
  assert.deepEqual(phases.slice(phases.indexOf('PI'),phases.indexOf('SAMPLE_DONE')),['PI','PAYMENT','ARTWORK','SPEC_CONFIRM','LEAD_TIME_CONFIRMED','LEAD_TIME']);
  state.payments=state.payments.filter(p=>!p.allocations.some(a=>a.orderId===o.id));
- Object.assign(o,{productionWindowStartedAt:null,productionStartedAt:null,productionCompletedAt:null,preproductionSample:null,processExemptions:[]});
+ Object.assign(o,{confirmation:null,productionWindowStartedAt:null,productionStartedAt:null,productionCompletedAt:null,preproductionSample:null,processExemptions:[]});
  o.artwork.supplierConfirmed=null;
  const processUI=createProcessUI({context:()=>({state,user}),esc:String,button:(_label,action)=>`<button data-action="${action}">`,badge:String,note:String,dt:String});
  const dialog=stage=>processUI.modal('process-view',{stage,id:o.id}).body;
@@ -115,6 +146,8 @@ test('LAE purchase guidance proceeds from PI through advance, supplier artwork, 
  assert.equal(processStageStates(lead,withLead).LEAD_TIME_CONFIRMED,true);
  assert.equal(processStageStates(lead,withLead).LEAD_TIME,true);
  assert.equal(orderProgress(lead,withLead,user).action,'preprod-sample');
+ const completedSample=run(lead,'RECORD_PREPRODUCTION_SAMPLE',{remarks:'Sample ready for review.',fileIds:[proof.id]});
+ assert.equal(orderProgress(completedSample,completedSample.orders.find(x=>x.id===o.id),user).action,'approve-preprod-sample');
 
  const remaining=o.paymentTerms.steps.at(-1);
  o.paymentTerms.steps=[{...remaining,percent:100}];
@@ -147,4 +180,26 @@ test('a legacy PO with completed advance, specification and lead time proceeds f
  assert.deepEqual(after.technicalConfirmation,technical);
  assert.deepEqual(after.pi,o.pi);
  assert.equal(processStageStates(updated,after).LEAD_TIME,true);
+});
+
+test('commercial-ready legacy orders can record the sample and open the production window from saved payment history',()=>{
+ const state=fresh(),{o,user}=prepare(state),now='2026-10-14T10:00:00Z';
+ Object.assign(o,{confirmation:null,productionWindowStartedAt:null,productionDue:null,baselineProductionDue:null,productionStartedAt:null,productionCompletedAt:null,preproductionSample:null,bulkQc:null,shipments:[],processExemptions:[]});
+ o.pi.commitmentConfirmed=true;
+ delete o.productionLeadTimeConfirmation;
+ const paidAt=initialPaymentStatus(state,o).completedAt;
+ assert.ok(paidAt&&paidAt<now.slice(0,10));
+ assert.equal(processStageStates(state,o).LEAD_TIME_CONFIRMED,true);
+ assert.equal(processStageStates(state,o).LEAD_TIME,false);
+ assert.equal(orderProgress(state,o,user).action,'preprod-sample');
+ assert.equal(o.productionWindowStartedAt,null);
+
+ const proof=state.files.find(f=>f.orderIds.includes(o.id));
+ const updated=execute(state,{type:'RECORD_PREPRODUCTION_SAMPLE',payload:{orderId:o.id,remarks:'Sample completed and ready for review.',fileIds:[proof.id]}},user,{now,id:()=>crypto.randomUUID()}).state;
+ const after=updated.orders.find(x=>x.id===o.id);
+ assert.equal(after.productionWindowStartedAt,paidAt);
+ assert.equal(after.preproductionSample.status,'COMPLETED');
+ assert.deepEqual(updated.payments,state.payments);
+ assert.equal(after.confirmation,null);
+ assert.equal(orderProgress(updated,after,user).action,'approve-preprod-sample');
 });

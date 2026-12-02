@@ -85,15 +85,27 @@ async function recordManagerBoundary(){
 }
 async function workflow(config){
  current={...config,checks:[],roles:new Set(),paymentSerial:0,status:'RUNNING'};report.workflows.push(current);console.log('START '+current.id+' '+current.title);
- await page.goto(origin+'/#/orders');await login(managerOnly?'manager':'exec');await action('Create purchase order');
+ await page.goto(origin+'/#/orders');await login(managerOnly?'manager':'exec');
+ check('LAE order stages offer Awaiting PI without an acknowledgement filter',await page.locator('#status-filter option[value=AWAITING_PI]').count()===1&&await page.locator('#status-filter option[value=AWAITING_ACK]').count()===0);
+ await action('Create purchase order');
  await select('vendorId','vendor-v30');await select('buyerId','u-exec');await select('priceListCurrency',config.priceListCurrency||config.currency);await select('currency',config.currency);if(config.priceListCurrency&&config.priceListCurrency!==config.currency){await fill('priceListFxRate','7.2');await fill('priceListFxDate',new Date().toISOString().slice(0,10));}await select('base-0','base-bs20');await fill('qty-0-GJ',config.quantity);await fill('baseprice-0',config.unitPrice);await select('terms',config.terms);check('Planning TAT is calculated and positive', Number(await page.locator('[name=planningTat]').inputValue())>0);check('PO number is automatic and read-only',await page.locator('[name=poNumberDisplay]').getAttribute('readonly')!==null&&await page.locator('[name=number]').count()===0);
  if(await page.locator('[name=productionOverrideReason]').count())await fill('productionOverrideReason','Isolated test product commitment.');
  await fill('notes','ISOLATED BROWSER TEST. No real purchase or payment.');await submit();current.orderId=page.url().split('/order/')[1];check('PO number matches permanent reference',order().number===store.read().recordReferences.entries[JSON.stringify(['orders','','',current.orderId])].reference);check('Draft created from Base Item and brand quantity',order().lines.length===1);
  await action('Submit for approval');check(managerOnly?'Purchase Manager can approve submitted PO':'Executive PO approval visibility follows the current policy',!!await page.getByRole('button',{name:'Approve & issue',exact:true}).count()===managerOnly);
  if(!delegated)await login('manager');await action('Approve & issue');check('Authorized actor issued immutable PO revision',order().revisions.length===1);check('Missing approved PLM remains an explicit warning',await page.getByText('PLM specification not available',{exact:false}).count()>0);
  if(current.operator==='exec')await login('exec');
- await response('Supplier PO acknowledgement','supplier-response');check('Supplier acknowledgement retains selected files',order().confirmation.fileIds.length===(config.multiple?2:1));
- await action('Record supplier PI');await fill('number',current.id+'-PI');await files('pi');await page.locator('[name=termsConfirmed]').check();await submit();await action('Verify PI');
+ check('Issued PO waits directly for PI',orderStatus(order(),store.read())==='AWAITING_PI'&&await page.locator('.po-cycle-rail [data-stage=PI_RECEIVED][aria-current=step]').count()===1);
+ check('Overview has no PO acknowledgement milestone or action',await page.locator('[data-stage=CONFIRM],[data-action=supplier]').count()===0);
+ await page.locator('.tab[data-value=processes]').click();
+ check('Processes list omits PO acknowledgement and retains PI received',await page.locator('[data-stage=CONFIRM]').count()===0&&await page.getByRole('button',{name:'PI received',exact:true}).count()===1);
+ await overview();
+ if(config.id==='WF-B'){
+  await page.locator('.po-cycle-rail [data-stage=PI_RECEIVED]').click();
+  await page.getByRole('dialog').getByRole('button',{name:'Record supplier PI',exact:true}).click();
+ }else await action('Record supplier PI');
+ await fill('number',current.id+'-PI');await files('pi');await page.locator('[name=termsConfirmed]').check();await submit();
+ check('PI retains all uploaded files without PO acknowledgement',!order().confirmation&&order().pi.fileIds.length===(config.multiple?2:1));
+ await action('Verify PI');
  if(current.operator==='exec'&&!false){check('Executive verifies PI but cannot give final approval',order().pi.verifiedBy==='Purchase Executive'&&await page.getByRole('button',{name:'Approve PI',exact:true}).count()===0);await login('manager');}
  await action('Approve PI');check('PI received, verified and approved',order().pi.status==='APPROVED');
  if(current.operator==='exec')await login('exec');
@@ -173,7 +185,7 @@ async function workflow(config){
  const final=order(),state=store.read(),finance=financials(state,final);check('All quantities arrived at India port',orderStatus(final)==='PORT_ARRIVED'&&shipmentTotals(final).arrived===config.quantity);check('Supplier realizations settle original-order balance',finance.balance===0&&finance.pending===0);
  check('Every recorded evidence file has a retained body',final.documents.every(d=>store.fileBytes(d.fileId)?.length>0));if(delegated){check('Only Purchase Executive performed the complete workflow',current.roles.size===1&&current.roles.has('exec'));for(const type of ['APPROVE_ORDER','APPROVE_PI','APPROVE_ARTWORK','AUTHORIZE_PAYMENT'])check('Executive delegation audited for '+type,state.events.some(e=>e.entityId===final.id&&e.actorId==='u-exec'&&e.approvalPolicy?.command===type));}else if(managerRelaxed){check('Only Purchase Manager performed all workflow actions',current.roles.size===1&&current.roles.has('manager'));check('All order audit events identify Purchase Manager',state.events.filter(e=>e.entityId===final.id).every(e=>e.actorId===managerId));}else check('All three operational roles participated',['exec','manager','product'].every(r=>current.roles.has(r)));
  if(current.operator==='exec'){
-  const actions=['SUPPLIER_CONFIRMED','PI_RECORDED','PI_VERIFIED','TECHNICAL_SPEC_CONFIRMED','ARTWORK_SUBMITTED','ARTWORK_SUPPLIER_CONFIRMED','INITIAL_PAYMENT_COMPLETED','PREPRODUCTION_SAMPLE_COMPLETED','PRODUCTION_STARTED','BULK_QC_RECORDED','PAYMENT_REPORTED','LOADED_ON_VESSEL','BL_RECORDED','SHIPMENT_INSURED','PORT_ARRIVAL','SUPPLIER_RECEIPT'];
+  const actions=['PI_RECORDED','PI_VERIFIED','TECHNICAL_SPEC_CONFIRMED','ARTWORK_SUBMITTED','ARTWORK_SUPPLIER_CONFIRMED','INITIAL_PAYMENT_COMPLETED','PREPRODUCTION_SAMPLE_COMPLETED','PRODUCTION_STARTED','BULK_QC_RECORDED','PAYMENT_REPORTED','LOADED_ON_VESSEL','BL_RECORDED','SHIPMENT_INSURED','PORT_ARRIVAL','SUPPLIER_RECEIPT'];
   for(const action of actions)check('Audit confirms Executive performed '+action,state.events.some(e=>e.entityId===final.id&&e.action===action&&e.actorId==='u-exec'));
   check('Every uploaded document is attributed to Purchase Executive',final.documents.every(d=>d.uploadedBy==='Purchase Executive'));
  }

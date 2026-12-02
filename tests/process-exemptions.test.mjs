@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSeed} from '../shared/seed.mjs';
-import {execute,paymentSchedule,major} from '../shared/domain.mjs';
-import {processGateAllowed,activeProcessExemptions,pendingProcessExemptions} from '../shared/process-exemptions.mjs';
+import {execute,flagsFor,paymentSchedule,major} from '../shared/domain.mjs';
+import {processGateAllowed,processGateDone,activeProcessExemptions,pendingProcessExemptions} from '../shared/process-exemptions.mjs';
 import {orderProgress} from '../shared/order-progress.mjs';
 const now='2026-09-17T12:00:00Z';
 function fixture(){let state=createSeed('2026-09-11');const o=state.orders.find(o=>o.pi?.status==='APPROVED'&&o.technicalConfirmation?.revision===o.revision&&paymentSchedule(state,o).some(m=>m.trigger==='PI'));state.payments=state.payments.filter(p=>!p.allocations.some(a=>a.orderId===o.id));o.artwork={current:null,pending:null,history:[],supplierConfirmed:null};o.paymentAuthorizations=[];o.productionWindowStartedAt=null;o.productionStartedAt=null;o.productionCompletedAt=null;o.preproductionSample=null;delete o.processExemptionCutoffAt;o.bulkQc=null;o.shipments=[];o.processExemptions=[];const actor=state.users.find(u=>u.role==='MANAGER'),file=state.files.find(f=>f.orderIds.includes(o.id));return {state,o,actor,file,run(type,p={},who=actor,input=state){return execute(input,{type,payload:{orderId:o.id,...p}},who,{now});},grant(stage='ARTWORK',actions=['PRODUCTION_WINDOW']){return {stage,actions,reason:'Supplier artwork pending; track the production lead-time baseline separately.',ownerId:actor.id,due:'2026-09-18',confirm:true};},payment(){const amount=paymentSchedule(state,o).filter(m=>m.trigger==='PI').reduce((n,m)=>n+m.amount,0);return {date:'2026-09-17',currency:o.currency,amount:major(amount),invoiceRate:'1',inrRate:'90',reference:'EXEMPTION-TEST-PAYMENT',fileIds:[file.id],remarks:'Isolated actual-payment fixture'};}};}
@@ -59,7 +59,30 @@ test('payment proof, exact advance amount, PI approval and duplicate bank refere
 test('revocation and PO revision changes invalidate future bypass without rewriting payments',()=>{const f=fixture(),g=f.run('APPROVE_PROCESS_EXEMPTION',f.grant()),x=get(f,g).processExemptions[0];assert.throws(()=>f.run('APPROVE_PROCESS_EXEMPTION',f.grant(),f.actor,g.state),/already exists/);const revoke=f.run('REVOKE_PROCESS_EXEMPTION',{exemptionId:x.id,reason:'Supplier no longer needs early payment'},f.actor,g.state);assert.equal(processGateAllowed(get(f,revoke),'ARTWORK','PRODUCTION_WINDOW'),false);assert.deepEqual(revoke.state.payments,g.state.payments);const changed=structuredClone(g.state);changed.orders.find(o=>o.id===f.o.id).revision++;assert.equal(processGateAllowed(changed.orders.find(o=>o.id===f.o.id),'ARTWORK','PRODUCTION_WINDOW'),false);const touched=f.run('ADD_NOTE',{remarks:'Revision changed'},f.actor,changed);assert.equal(get(f,touched).processExemptions[0].status,'SUPERSEDED');});
 test('actual artwork completion fulfils exemption; a later artwork change cannot reuse it',()=>{const f=fixture(),g=f.run('APPROVE_PROCESS_EXEMPTION',f.grant()),paid=f.run('COMPLETE_INITIAL_PAYMENT',f.payment(),f.actor,g.state);get(f,paid).artwork.current={id:'actual-artwork'};const r=f.run('CONFIRM_ARTWORK',{fileIds:[f.file.id],remarks:'Actual supplier reply'},f.actor,paid.state);assert.equal(get(f,r).processExemptions[0].status,'FULFILLED');assert.equal(activeProcessExemptions(get(f,r)).length,0);get(f,r).artwork.pending={id:'new-art'};assert.equal(processGateAllowed(get(f,r),'ARTWORK','PRODUCTION_WINDOW'),false);});
 
-test('acknowledgement exception can permit PI recording without skipping PI verification',()=>{const f=fixture(),pi=structuredClone(f.o.pi);f.o.confirmation=null;f.o.pi=null;const g=f.run('APPROVE_PROCESS_EXEMPTION',f.grant('CONFIRM',['PI_RECORD']));assert.equal(orderProgress(g.state,get(f,g),f.actor).action,'pi');const r=f.run('RECORD_PI',{number:pi.number,date:pi.date,currency:pi.currency,amount:major(pi.amountMinor),quantity:pi.quantity,termsConfirmed:true,commitmentConfirmed:true,fileIds:[f.file.id]},f.actor,g.state);assert.equal(get(f,r).pi.status,'RECEIVED');assert.equal(get(f,r).confirmation,null);assert.throws(()=>f.run('APPROVE_PI',{},f.actor,r.state),/verification/);});
+test('retired PO acknowledgement exemptions stay in history without granting actions or creating follow-ups',()=>{
+ const f=fixture(),pi=structuredClone(f.o.pi);
+ f.o.confirmation=null;
+ f.o.pi=null;
+ const input=f.grant('CONFIRM',['PI_RECORD','TECHNICAL','PAYMENT']);
+ const legacy={...input,id:'legacy-confirm-exemption',shipmentId:null,revision:f.o.revision,status:'APPROVED',ownerName:f.actor.name,approvedAt:now,approvedBy:f.actor.name};
+ f.o.processExemptions=[legacy];
+ assert.equal(processGateDone(f.o,'CONFIRM'),false);
+ assert.equal(processGateAllowed(f.o,'CONFIRM','PI_RECORD'),false);
+ assert.deepEqual(activeProcessExemptions(f.o),[]);
+ assert.deepEqual(pendingProcessExemptions(f.o),[]);
+ assert.ok(!flagsFor(f.state,f.o,now.slice(0,10)).some(flag=>flag.id.endsWith(legacy.id)));
+ assert.throws(()=>f.run('APPROVE_PROCESS_EXEMPTION',input),/cannot be bypassed/);
+ assert.throws(()=>f.run('REVOKE_PROCESS_EXEMPTION',{exemptionId:legacy.id,reason:'Retired workflow stage'}),/active exemption/);
+ const recorded=f.run('RECORD_PI',{number:pi.number,date:pi.date,currency:pi.currency,amount:major(pi.amountMinor),quantity:pi.quantity,termsConfirmed:true,fileIds:[f.file.id]});
+ const order=get(f,recorded);
+ assert.equal(order.pi.status,'RECEIVED');
+ assert.equal(order.confirmation,null);
+ assert.throws(()=>f.run('APPROVE_PI',{},f.actor,recorded.state),/verification/);
+ order.processExemptionCutoffAt=now;
+ const updated=f.run('ADD_NOTE',{remarks:'Later update after the sample QC boundary.'},f.actor,recorded.state);
+ assert.deepEqual(get(f,updated).processExemptions,[legacy]);
+ assert.ok(!updated.state.events.slice(f.state.events.length).some(event=>event.action.startsWith('PROCESS_EXEMPTION_')));
+});
 
 
 test('sample QC and every later exemption stage and action are forbidden',()=>{const f=fixture();for(const stage of ['SAMPLE','BULK_QC','READY','BL','INSURANCE','PRODUCTION','PORT','COSTING'])assert.throws(()=>f.run('APPROVE_PROCESS_EXEMPTION',f.grant(stage,['PRODUCTION'])),/cannot be bypassed/);for(const action of ['PRODUCTION','DISPATCH','COMPLETE_PRODUCTION','ARRIVAL'])assert.throws(()=>f.run('APPROVE_PROCESS_EXEMPTION',f.grant('ARTWORK',[action])),/allowed next/);});

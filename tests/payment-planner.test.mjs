@@ -35,7 +35,7 @@ test('full reported remittance awaiting acknowledgement creates no duplicate fut
  const f=fixture();f.pay('100');const row=f.plan().rows[0];assert.equal(row.futureMinor,0);assert.equal(row.awaitingAcknowledgementMinor,10000);assert.equal(row.status,'AWAITING_ACKNOWLEDGEMENT');assert.equal(f.plan().months.length,0);
 });
 
-test('advance readiness requires the approved current PI and supplier acknowledgement',()=>{
+test('LAE advance readiness requires the approved current PI even when there is no supplier PO acknowledgement',()=>{
  const f=fixture();
  f.o.artwork={current:null,pending:null,history:[],supplierConfirmed:null};
  f.o.pi.commitmentConfirmed=false;
@@ -48,7 +48,7 @@ test('advance readiness requires the approved current PI and supplier acknowledg
  assert.match(f.plan().rows[0].blockers.join(' '),/approve the PI/i);
  f.o.pi.status='APPROVED';
  f.o.confirmation=null;
- assert.match(f.plan().rows[0].blockers.join(' '),/supplier PO acknowledgement/i);
+ assert.equal(f.plan().rows[0].ready,true);
 });
 
 test('USD monthly estimates round aggregate minor units exactly; currencies remain separate',()=>{

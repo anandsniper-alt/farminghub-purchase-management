@@ -12,7 +12,7 @@ export function poFxReviewAdvisory(fx){
 
 export function amendmentImpact(o){
  const pending=o.shipments.filter(s=>!s.actualDeparture&&s.status!=='CANCELLED');
- return ['Supplier PO acknowledgement and technical confirmation will be cleared for the new revision.',
+ return [o.scope==='LAE_IMPORT'?'Technical confirmation will be cleared for the new revision.':'Supplier PO acknowledgement and technical confirmation will be cleared for the new revision.',
   o.pi?'The recorded PI will require verification again (REVERIFY).':'A PI matching the new revision will be required.',
   pending.length?pending.length+' unshipped shipment(s) will require renewed QC; earlier QC is retained in history.':'No active unshipped shipment QC will be reset.',
   'Changed specification or brand requirements will be recorded for supplier and shipment follow-up. Earlier issued revisions and recorded payments remain in history.'];

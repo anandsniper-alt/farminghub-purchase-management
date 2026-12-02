@@ -20,16 +20,16 @@ const order=id=>seed.orders.find(o=>o.id===id);
 const file=orderIds=>{const id=randomUUID();seed.files.push({id,name:'Synthetic evidence.txt',mime:'text/plain',size:36,orderIds,scope:'LAE_IMPORT',uploadedAt:at,uploadedBy:admin.name,demoContent:'Synthetic browser regression evidence.'});return id;};
 const evidence=(type,id,extra={})=>run(type,{orderId:id,fileId:file([id]),remarks:'Synthetic supplier evidence',...extra});
 const item=seed.items.find(i=>i.code==='GJPW12'),base=seed.bases.find(b=>b.id===item.baseId);
-function issued(quantity){
+function issued(quantity,{legacyAcknowledgement=false}={}){
  const id=run('CREATE_ORDER',{vendorId:base.vendorId,buyerId:seed.users.find(u=>u.role==='EXECUTIVE').id,currency:'USD',priceListCurrency:'USD',paymentTerms:TERMS.find(t=>t.id==='credit60'),productionDays:30,productionOverrideReason:'Synthetic supplier agreement',planningTat:60,routeId:seed.routes[0].id,requestedPortDate:day,lines:[{itemId:item.id,quantity,unitPrice:'100',specId:base.specifications[0].id}]}).id;
  run('SUBMIT_ORDER',{orderId:id});run('APPROVE_ORDER',{orderId:id});
- evidence('CONFIRM_SUPPLIER',id,{channel:'EMAIL'});
+ if(legacyAcknowledgement)evidence('CONFIRM_SUPPLIER',id,{channel:'EMAIL'});
  evidence('RECORD_PI',id,{number:'SYNTHETIC-PI-'+quantity,date:day,currency:'USD',amount:major(orderTotal(order(id))),quantity,termsConfirmed:true});
  run('VERIFY_PI',{orderId:id});run('APPROVE_PI',{orderId:id});
  return id;
 }
-function shipped(quantity,label){
- const id=issued(quantity);
+function shipped(quantity,label,options){
+ const id=issued(quantity,options);
  evidence('SUBMIT_ARTWORK',id);run('APPROVE_ARTWORK',{orderId:id});evidence('CONFIRM_ARTWORK',id);
  evidence('CONFIRM_TECHNICAL',id,{channel:'EMAIL'});
  run('CONFIRM_PRODUCTION_LEAD_TIME',{orderId:id,confirmed:true});
@@ -44,7 +44,7 @@ function shipped(quantity,label){
  run('AUTHORIZE_PAYMENT',{orderId:id,termIndex:0,shipmentId:sid});
  return {id,sid};
 }
-const real=shipped(10,'REAL-ACTIVE-LOAD'),deleted=shipped(20,'REAL-DELETED-LOAD'),sample=shipped(30,'SAMPLE-LOAD'),deletedSample=issued(40);
+const real=shipped(10,'REAL-ACTIVE-LOAD'),deleted=shipped(20,'REAL-DELETED-LOAD'),sample=shipped(30,'SAMPLE-LOAD',{legacyAcknowledgement:true}),deletedSample=issued(40);
 const mixed=run('RECORD_PAYMENT',{reference:'MIXED-BANK-5000',date:day,currency:'USD',amount:'5000',inrRate:'85',fileId:file([real.id,deleted.id,sample.id]),allocations:[[real,'1000'],[deleted,'2000'],[sample,'2000']].map(([o,amount])=>({orderId:o.id,termIndex:0,shipmentId:o.sid,amount,invoiceRate:'1'}))});
 run('RECORD_PAYMENT',{reference:'SAMPLE-ONLY-BANK-1000',date:day,currency:'USD',amount:'1000',inrRate:'85',fileId:file([sample.id]),allocations:[{orderId:sample.id,termIndex:0,shipmentId:sample.sid,amount:'1000',invoiceRate:'1'}]});
 run('DELETE_ORDERS',{orderIds:[deleted.id,deletedSample],remarks:'Synthetic retained historical orders'});
@@ -72,6 +72,7 @@ try{
 
  await page.goto(origin+'/#/order/'+sample.id);await page.getByRole('heading',{name:new RegExp(numbers[sample.id])}).waitFor();
  await check('sample detail retains full obligation and classification explanation',async()=>{assert.match(await page.locator('main').innerText(),/Test data · read-only/);assert.match(await page.locator('main').innerText(),/Synthetic sample excluded from business totals/);assert.match(await page.locator('.detail-summary').innerText(),/\$3,000\.00/);});
+ await check('legacy PO acknowledgement is absent from the workflow',async()=>{await noActions(['supplier']);assert.equal(await page.locator('[data-stage=CONFIRM]').count(),0);});
  for(const [tab,label,actions]of [
   ['finance','sample PI and payment history stays visible without edit actions',['order-payment-terms','pi','verify-pi','approve-pi','payment','receipt','authorize-payment','revoke-payment-authorization','cost']],
   ['items','sample product and artwork actions are read-only',['edit-lines','artwork','approve-artwork','confirm-artwork','technical','approve-spec','submit-artwork','record-supplier-artwork','record-preproduction-sample']],
@@ -80,7 +81,7 @@ try{
   ['history','sample original audit history and classification remain visible without note actions',['note']]
  ]){
   await page.locator('.tab[data-value="'+tab+'"]').click();
-  await check(label,async()=>{await noActions(actions);const readActions=new Set(['nav','open-order','tab','print','download-po','file']);assert.deepEqual(await page.locator('main [data-action]').evaluateAll(es=>[...new Set(es.map(e=>e.dataset.action))]).then(actions=>actions.filter(a=>!readActions.has(a))),[],'Only read actions are allowed');if(tab==='finance'){const allocationPanel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Bank payment allocations',exact:true})});assert.equal(await allocationPanel.locator('tbody tr').count(),2);assert.match(await allocationPanel.innerText(),/MIXED-BANK-5000/);assert.match(await allocationPanel.innerText(),/SAMPLE-ONLY-BANK-1000/);assert.match(await allocationPanel.innerText(),/\$2,000\.00/);}if(tab==='history'){const text=await page.locator('.timeline').innerText();assert.match(text,/ORDER MARKED TEST DATA/);assert.match(text,/PAYMENT REPORTED/);assert.match(text,/SHIPMENT PLANNED/);}if(tab==='documents')assert.ok(await page.getByRole('button',{name:/Open|Download|Receipt|PI/}).count()>0,'Original evidence remains accessible');});
+  await check(label,async()=>{await noActions(actions);const readActions=new Set(['nav','open-order','tab','print','download-po','file']);assert.deepEqual(await page.locator('main [data-action]').evaluateAll(es=>[...new Set(es.map(e=>e.dataset.action))]).then(actions=>actions.filter(a=>!readActions.has(a))),[],'Only read actions are allowed');if(tab==='finance'){const allocationPanel=page.locator('.panel').filter({has:page.getByRole('heading',{name:'Bank payment allocations',exact:true})});assert.equal(await allocationPanel.locator('tbody tr').count(),2);assert.match(await allocationPanel.innerText(),/MIXED-BANK-5000/);assert.match(await allocationPanel.innerText(),/SAMPLE-ONLY-BANK-1000/);assert.match(await allocationPanel.innerText(),/\$2,000\.00/);}if(tab==='history'){const text=await page.locator('.timeline').innerText();assert.match(text,/ORDER MARKED TEST DATA/);assert.match(text,/PAYMENT REPORTED/);assert.match(text,/SHIPMENT PLANNED/);assert.match(text,/SUPPLIER CONFIRMED/);}if(tab==='documents'){const evidence=page.locator('.doc-card').filter({hasText:'SUPPLIER CONFIRMATION'});assert.equal(await evidence.getByRole('button',{name:'Download evidence'}).getAttribute('data-file'),order(sample.id).confirmation.fileId,'Original acknowledgement evidence remains accessible');}});
  }
  await page.goto(origin+'/#/order/'+deletedSample);await page.getByRole('heading',{name:'Retained order record',exact:true}).waitFor();
  await check('deleted sample retains history, visible test classification and no restore action',async()=>{await noActions(['restore-orders','note','document']);assert.match(await page.locator('main').innerText(),/test data/i);assert.match(await page.locator('main').innerText(),/Synthetic deleted sample excluded from business totals/);assert.match(await page.locator('.timeline').innerText(),/ORDER MARKED TEST DATA/);});

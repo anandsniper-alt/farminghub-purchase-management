@@ -11,8 +11,19 @@ import {orderStatus,STATUS_LABELS} from '../shared/domain.mjs';
 const out=resolve(process.env.FH_TEST_OUTPUT_ROOT||'test-output','consistency-fixes',new Date().toISOString().replace(/[:.]/g,'-'));mkdirSync(out,{recursive:true});
 const seed=createSeed('2026-09-12'),draft=seed.orders.find(o=>o.status==='DRAFT'),orders=[];
 let o={...structuredClone(draft),status:'ISSUED',shipments:[],confirmation:null,pi:null,technicalConfirmation:null,artwork:{current:null,pending:null,supplierConfirmed:null},preproductionSample:null,productionWindowStartedAt:null,productionStartedAt:null,productionCompletedAt:null,manualClosed:null};
-const add=(status,change={})=>{Object.assign(o,change);const row={...structuredClone(o),id:'stage-'+status,number:'TEST-'+status,serialNumber:orders.length+1};assert.equal(orderStatus(row),status);orders.push(row);};
-add('DRAFT',{status:'DRAFT'});add('PENDING_APPROVAL',{status:'PENDING_APPROVAL'});add('AWAITING_ACK',{status:'ISSUED'});add('AWAITING_PI',{confirmation:{revision:o.revision}});add('PI_REVIEW',{pi:{status:'VERIFIED'}});add('AWAITING_SPEC_CONFIRM',{pi:{status:'APPROVED'}});add('AWAITING_ARTWORK_CONFIRM',{technicalConfirmation:{revision:o.revision}});add('AWAITING_PAYMENT',{artwork:{current:{id:'art'},pending:null,supplierConfirmed:{artworkId:'art'}}});add('PRODUCTION_LEAD_TIME',{productionWindowStartedAt:'2026-09-12'});add('READY_FOR_PRODUCTION',{preproductionSample:{status:'APPROVED'}});add('IN_PRODUCTION',{productionStartedAt:'2026-09-12'});add('READY_TO_SHIP',{productionCompletedAt:'2026-09-12'});
+const add=(status,change={})=>{Object.assign(o,change);const row={...structuredClone(o),id:'stage-'+status,number:'TEST-'+status,serialNumber:orders.length+1};assert.equal(orderStatus(row,seed),status);orders.push(row);};
+add('DRAFT',{status:'DRAFT'});
+add('PENDING_APPROVAL',{status:'PENDING_APPROVAL'});
+add('AWAITING_PI',{status:'ISSUED'});
+add('PI_REVIEW',{pi:{status:'VERIFIED',revision:o.revision}});
+add('AWAITING_PAYMENT',{pi:{status:'APPROVED',revision:o.revision},paymentTerms:{name:'Advance',steps:[{name:'Advance',percent:100,trigger:'PI',days:0}]}});
+add('AWAITING_ARTWORK_CONFIRM',{paymentTerms:{name:'Credit',steps:[{name:'Balance',percent:100,trigger:'BL',days:60}]}});
+add('AWAITING_SPEC_CONFIRM',{artwork:{current:{id:'art'},pending:null,supplierConfirmed:{artworkId:'art'}}});
+add('AWAITING_LEAD_TIME_CONFIRM',{technicalConfirmation:{revision:o.revision}});
+add('PRODUCTION_LEAD_TIME',{productionWindowStartedAt:'2026-09-12'});
+add('READY_FOR_PRODUCTION',{preproductionSample:{status:'APPROVED'}});
+add('IN_PRODUCTION',{productionStartedAt:'2026-09-12'});
+add('READY_TO_SHIP',{productionCompletedAt:'2026-09-12'});
 const ship={...structuredClone(seed.orders.find(x=>x.shipments.length).shipments[0]),id:'fixture-shipment',status:'DEPARTED',actualDeparture:'2026-09-12',actualArrival:null,lines:o.lines.map(l=>({lineId:l.id,quantity:l.quantity}))};
 add('IN_TRANSIT',{shipments:[ship]});add('PARTIAL_ARRIVAL',{shipments:[{...ship,actualArrival:'2026-09-12',lines:ship.lines.map(l=>({...l,quantity:1}))}]});add('PORT_ARRIVED',{shipments:[{...ship,actualArrival:'2026-09-12'}]});add('SHORT_CLOSED',{manualClosed:{at:'2026-09-12'}});
 seed.orders=orders;seed.nextOrderSerial=orders.length+1;seed.payments=[];seed.costs=[];seed.events=[];
@@ -35,7 +46,7 @@ try{
   await page.locator('#order-sort').waitFor();const before=mode==='server'?store.read():await page.evaluate(()=>JSON.parse(localStorage.getItem('fh-purchase-alpha15-clean-schema7')));
   await page.getByRole('button',{name:'Board',exact:true}).click();
   const ids=await page.locator('.board-card').evaluateAll(es=>es.map(e=>e.dataset.id));check(mode+': every derived stage appears once in Board',ids.length===orders.length&&new Set(ids).size===orders.length&&orders.every(o=>ids.includes(o.id)));
-  for(const status of ['AWAITING_ACK','PI_REVIEW','AWAITING_SPEC_CONFIRM','AWAITING_ARTWORK_CONFIRM','AWAITING_PAYMENT','PRODUCTION_LEAD_TIME']){await page.locator('#status-filter').selectOption(status);check(mode+': filtered '+status+' remains visible',await page.locator('.board-card').count()===1&&(await page.locator('.board-card').innerText()).includes(STATUS_LABELS[status]));}
+  for(const status of ['AWAITING_PI','PI_REVIEW','AWAITING_SPEC_CONFIRM','AWAITING_ARTWORK_CONFIRM','AWAITING_PAYMENT','PRODUCTION_LEAD_TIME']){await page.locator('#status-filter').selectOption(status);check(mode+': filtered '+status+' remains visible',await page.locator('.board-card').count()===1&&(await page.locator('.board-card').innerText()).includes(STATUS_LABELS[status]));}
   await page.goto(root+'#/overview');await page.locator('.pipeline-bars').waitFor();const counts=await page.locator('.pipeline-bars .bar-line>b').allTextContents();check(mode+': Overview stage totals account for every visible order',counts.map(Number).reduce((a,b)=>a+b,0)===orders.length);
   await page.goto(root+'#/vendors');await page.getByRole('heading',{name:'Vendor code master',exact:true}).waitFor();check(mode+': populated Vendor master renders in the browser',await page.locator('tbody tr').count()>0);
   await page.setViewportSize({width:1440,height:450});check(mode+': short sidebar can scroll',await page.locator('.sidebar').evaluate(el=>getComputedStyle(el).overflowY==='auto'&&el.scrollHeight>el.clientHeight));
