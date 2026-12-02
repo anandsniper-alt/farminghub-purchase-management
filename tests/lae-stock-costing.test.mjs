@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {randomUUID} from 'node:crypto';
 import {validateLaeStockSnapshot,queryLaeStock,assertLaeStockAccess} from '../shared/lae-stock-costing.mjs';import {LaeStockStore} from '../server/lae-stock-store.mjs';import {Store} from '../server/store.mjs';import {emptyState,makeServer} from '../server/index.mjs';
+import {createLaeStockCostingUI} from '../web/lae-stock-costing.mjs';
 const row=(id,quantity=10,base=100,revised=120,more={})=>({id,sourceSheet:'Synthetic',sourceRow:Number(id.replace(/\D/g,''))||1,batch:'B-'+id,masterCode:'CC1',brandCode:'GJ-CC1',itemName:'Synthetic machine',productGroup:'CUTTERS',brand:'Gaja',warehouse:'SASTHA',unit:'pcs',assignedRo:'1232',originalRo:'',priceRo:'1232',invoice:'SYN-1',quantity,usdUnit:1,originalInrUnit:base,revisedInrUnit:revised,interestInrUnit:revised===null?null:revised-base-5,rentInrUnit:5,dutyInrUnit:0,quantityOnly:false,usdApplicable:true,freeApproved:false,rentExcluded:false,...more});
 const dataset=rows=>({schemaVersion:1,version:'synthetic-v1',stockDate:'2026-09-30',costDate:'2026-10-01',source:{filename:'synthetic.xlsx',sha256:'a'.repeat(64),dataSha256:'b'.repeat(64)},basis:'Synthetic closed-stock reference',controls:{rows:rows.length,net:rows.reduce((s,r)=>s+r.quantity,0),positive:rows.reduce((s,r)=>s+Math.max(0,r.quantity),0),negative:rows.reduce((s,r)=>s+Math.min(0,r.quantity),0)},rows});
 const ready=rows=>validateLaeStockSnapshot(dataset(rows));const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
@@ -11,6 +12,105 @@ test('stock snapshot preserves invoice batches, negative adjustments, source ide
 test('averages use current positive quantity and paired values, never average exchange rates or missing prices',()=>{
  const data=ready([row('1',10,100,120,{usdUnit:1}),row('2',30,200,240,{usdUnit:2}),row('3',20,50,null,{usdUnit:null,usdApplicable:false}),row('4',8,null,null),row('5',4,0,0,{interestInrUnit:0,rentInrUnit:0,quantityOnly:true})]);
  const result=queryLaeStock(data.rows,{pageSize:1}),s=result.summary;assert.equal(result.rows.length,1);assert.equal(s.netQuantity,72);near(s.originalAverage,8000/60);assert.equal(s.revisedAverage,210);assert.equal(s.originalPendingQuantity,8);assert.equal(s.revisedPendingQuantity,28);assert.equal(s.quantityOnlyQuantity,4);near(s.averageUsd,70/40);assert.equal(s.originalRate,100);assert.equal(s.revisedRate,120);near(s.changePercent,20);assert.equal(s.comparisonQuantity,40);
+});
+const signedFixture=()=>({
+ ...dataset([
+  row('1',10,100,130,{interestInrUnit:10,dutyInrUnit:5,estimateAdjustmentInrUnit:10,costBasis:'Synthetic estimate basis'}),
+  row('2',5,200,230,{usdUnit:2,interestInrUnit:20,dutyInrUnit:5}),
+  row('3',-2,500,530,{usdUnit:4,interestInrUnit:25,dutyInrUnit:5,estimateAdjustmentInrUnit:-5,warehouse:'SOUTH'}),
+  row('4',4,null,null,{usdUnit:3}),
+  row('5',6,80,100,{usdUnit:0}),
+  row('6',3,50,null,{usdUnit:null,usdApplicable:false}),
+  row('7',-1,null,null,{usdUnit:null}),
+  row('8',2,null,null,{quantityOnly:true,usdUnit:null,baseStatus:'Motor included in machine package',recordedValue:100}),
+  row('9',1,null,null,{quantityOnly:true,usdUnit:null,baseStatus:'Quantity-only component'}),
+  row('10',1,75,null,{unit:'nos',usdUnit:null,usdApplicable:false})
+ ]),
+ valueBasis:'signed'
+});
+test('signed closing values and pending quantities preserve independent prices, comparable averages and estimate breakup',()=>{
+ const input=signedFixture(),saved=validateLaeStockSnapshot(input);
+ const result=queryLaeStock(saved.rows,{pageSize:1,unit:'pcs'},saved),s=result.summary;
+ assert.equal(result.rows.length,1);
+ assert.equal(s.netQuantity,28);
+ assert.equal(s.originalPricedQuantity,24);
+ assert.equal(s.revisedPricedQuantity,21);
+ assert.equal(s.originalCoveredValue,1630);
+ assert.equal(s.revisedCoveredValue,1990);
+ near(s.originalAverage,2630/24);
+ near(s.revisedAverage,3050/21);
+ assert.equal(s.usdPricedQuantity,25);
+ near(s.averageUsd,32/25);
+ assert.equal(s.originalRate,100);
+ assert.equal(s.revisedRate,122.5);
+ assert.equal(s.originalPendingQuantity,4);
+ assert.equal(s.revisedPendingQuantity,7);
+ assert.equal(s.originalPendingNetQuantity,3);
+ assert.equal(s.revisedPendingNetQuantity,6);
+ assert.equal(s.quantityOnlyQuantity,3);
+ assert.equal(s.breakup.quantity,21);
+ near(s.breakup.estimateAdjustmentAverage,100/21);
+ const {originalAverage,interestAverage,rentAverage,dutyAverage,estimateAdjustmentAverage,revisedAverage}=s.breakup;
+ near(originalAverage+interestAverage+rentAverage+dutyAverage+estimateAdjustmentAverage,revisedAverage);
+ const signed=queryLaeStock(saved.rows,{},saved,{exportAll:true});
+ assert.equal(signed.summary.mixedUnits,true);
+ assert.equal(signed.summary.netQuantity,undefined);
+ assert.equal(signed.summary.originalCoveredValue,1705);
+ assert.equal(signed.summary.revisedCoveredValue,1990);
+ assert.equal(signed.rows.find(r=>r.id==='3').originalExtendedValue,-1000);
+ assert.equal(signed.rows.find(r=>r.id==='3').revisedExtendedValue,-1060);
+ assert.equal(signed.rows.find(r=>r.id==='5').originalRate,null);
+ assert.equal(signed.rows.find(r=>r.id==='8').status,'Motor included in machine package');
+ assert.equal(signed.rows.find(r=>r.id==='8').originalExtendedValue,null);
+ assert.equal(signed.rows.find(r=>r.id==='9').status,'Quantity-only component');
+ const pending=queryLaeStock(saved.rows,{sourceId:'7',view:'items'},saved);
+ assert.equal(pending.rows[0].revisedValue,null);
+ assert.equal(pending.summary.revisedPendingNetQuantity,-1);
+ assert.equal(queryLaeStock(saved.rows,{warehouse:'SOUTH'},saved).summary.revisedAverage,null);
+ assert.equal(queryLaeStock(saved.rows,{warehouse:'SOUTH'},saved).summary.revisedCoveredValue,-1060);
+ assert.equal(queryLaeStock(saved.rows,{q:'unmatched'},saved).summary.revisedCoveredValue,null);
+ assert.equal(queryLaeStock(saved.rows,{view:'items',unit:'pcs'},saved).rows[0].revisedValue,1990);
+ assert.throws(()=>validateLaeStockSnapshot({...input,valueBasis:'unknown'}),/value basis/);
+ assert.throws(()=>validateLaeStockSnapshot({...input,rows:[{...input.rows[0],estimateAdjustmentInrUnit:9},...input.rows.slice(1)]}),/reconcile/);
+ const legacy=ready([row('1',4),row('2',-1),row('3',3,null,null,{usdUnit:3})]);
+ assert.equal(Object.hasOwn(legacy,'valueBasis'),false);
+ assert.equal(Object.hasOwn(legacy.rows[0],'estimateAdjustmentInrUnit'),false);
+ const historic=queryLaeStock(legacy.rows,{},legacy);
+ assert.equal(historic.summary.originalValue,400);
+ assert.equal(historic.summary.averageUsd,1);
+ assert.equal(Object.hasOwn(historic.rows[0],'originalExtendedValue'),false);
+});
+test('signed dashboard renders covered values, evidence, estimate adjustment and excluded motor status',async()=>{
+ const stock=validateLaeStockSnapshot(signedFixture());
+ const oldLocation=globalThis.location;
+ const ui=createLaeStockCostingUI({
+  context:()=>({user:{id:'synthetic',role:'ADMIN'},ui:{view:'current-stock-costing'}}),
+  api:async path=>queryLaeStock(stock.rows,Object.fromEntries(new URLSearchParams(path.split('?')[1])),stock),
+  esc:value=>String(value??''),field:()=>'',button:()=>'',head:()=>'',note:()=>'',render:()=>{}
+ });
+ const html=async hash=>{
+  globalThis.location={hash};
+  ui.page();
+  await new Promise(setImmediate);
+  return ui.page();
+ };
+ try{
+  const overview=await html('#/current-stock-costing');
+  assert.match(overview,/Covered landed closing value ₹ 1,705\.00/);
+  assert.match(overview,/Covered revised closing value<\/span><strong>₹ 1,990\.00/);
+  assert.match(overview,/6 pcs cost pending \(net\)/);
+  const items=await html('#/current-stock-costing?productGroup=CUTTERS&view=items');
+  assert.match(items,/Covered landed closing value<\/button>/);
+  assert.match(items,/₹ 1,630\.00/);
+  const detail=await html('#/current-stock-costing?itemCode=GJ-CC1&unit=pcs');
+  assert.match(detail,/Estimate-basis adjustment INR/);
+  assert.match(detail,/Synthetic estimate basis/);
+  assert.match(detail,/Motor included in machine package/);
+  assert.match(detail,/3 landed pending · 6 revised pending \(net\)/);
+ }finally{
+  if(oldLocation===undefined)delete globalThis.location;
+  else globalThis.location=oldLocation;
+ }
 });
 test('model and warehouse filters share totals with exports and keep product group/unit identities separate',()=>{
  const data=ready([row('1',10),row('2',2,100,120,{unit:'sets'}),row('3',5,100,120,{productGroup:'MOTORS',warehouse:'HYD'}),row('4',3,100,120,{masterCode:'CC2',brandCode:'KD-CC2'})]);
@@ -48,5 +148,17 @@ test('protected API enforces scoped reads, administrator import, CSRF and full f
   const r=await fetch(base+'/api/lae-stock-costing?pageSize=1',{headers:reader}),result=await r.json();assert.equal(r.status,200);assert.equal(result.rows.length,1);assert.equal(result.summary.netQuantity,30);assert.match(r.headers.get('cache-control'),/no-store/);
   for(const view of ['categories','items']){const dashboard=await fetch(base+'/api/lae-stock-costing?view='+view,{headers:reader}),data=await dashboard.json();assert.equal(dashboard.status,200);assert.equal(data.summary.netQuantity,30);assert.equal(data.rows.length,1);assert.equal(data.rows[0].netQuantity,30);assert.equal((await fetch(base+'/api/lae-stock-costing?view='+view,{headers:other})).status,403);}
   for(const view of ['batches','categories','items'])for(const ext of ['xlsx','pdf']){assert.equal((await fetch(base+'/api/lae-stock-costing/export.'+ext,{headers:other})).status,403);const download=await fetch(base+'/api/lae-stock-costing/export.'+ext+'?pageSize=1&view='+view,{headers:reader});assert.equal(download.status,200);assert.equal(Buffer.from(await download.arrayBuffer()).subarray(0,ext==='xlsx'?2:5).toString(),ext==='xlsx'?'PK':'%PDF-');}
+  const closingPayload={snapshot:signedFixture(),expectedRevision:1,reason:'Synthetic signed closing test'};
+  const imported=await fetch(base+'/api/lae-stock-costing/import',{method:'POST',headers:{...admin,'Idempotency-Key':randomUUID()},body:JSON.stringify(closingPayload)});
+  assert.equal(imported.status,200);
+  const closing=await(await fetch(base+'/api/lae-stock-costing?view=items',{headers:reader})).json();
+  assert.equal(closing.snapshot.valueBasis,'signed');
+  assert.equal(closing.summary.originalCoveredValue,1705);
+  assert.equal(closing.summary.revisedCoveredValue,1990);
+  for(const view of ['batches','items'])for(const ext of ['xlsx','pdf']){
+   const download=await fetch(base+'/api/lae-stock-costing/export.'+ext+'?pageSize=1&view='+view,{headers:reader});
+   assert.equal(download.status,200);
+   assert.equal(Buffer.from(await download.arrayBuffer()).subarray(0,ext==='xlsx'?2:5).toString(),ext==='xlsx'?'PK':'%PDF-');
+  }
  }finally{await new Promise(resolve=>server.close(resolve));store.close();rmSync(dir,{recursive:true,force:true});}
 });
