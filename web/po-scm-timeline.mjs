@@ -13,15 +13,15 @@ export function poScmBranches(state, order) {
   return { invoices, ros: (state.scm?.ros || []).filter(ro => roIds.has(ro.id)) };
 }
 
-export function poScmStatus(state, order) {
-  if (order.scope !== 'LAE_IMPORT' || order.manualClosed || order.deletedAt || order.testData) return '';
+export function poScmProgress(state, order) {
+  if (order.scope !== 'LAE_IMPORT' || order.manualClosed || order.deletedAt || order.testData) return null;
   const shipments = (order.shipments || []).filter(s => s.status !== 'CANCELLED');
-  if (!shipments.some(s => s.scmInvoiceId)) return '';
+  if (!shipments.some(s => s.scmInvoiceId)) return null;
+  const required = order.lines.reduce((sum, line) => sum + line.quantity, 0);
+  if (!required) return null;
   const {invoices,ros} = poScmBranches(state, order);
   const invoiceById = new Map(invoices.map(i => [i.id,i]));
   const roById = new Map(ros.map(r => [r.id,r]));
-  const all = order.lines.reduce((sum,l) => sum+l.quantity,0);
-  if (!all) return '';
   const totals = {costed:0,arrived:0,sailed:0,loaded:0,released:0,booked:0};
   for (const s of shipments) {
     const invoice = invoiceById.get(s.scmInvoiceId);
@@ -35,12 +35,17 @@ export function poScmStatus(state, order) {
     if (invoice?.releasedAt || s.releaseDate) totals.released += quantity;
     if (invoice?.bookedAt || s.bookingDate) totals.booked += quantity;
   }
+  return {required, ...totals};
+}
+
+export function poScmStatus(state, order, progress = poScmProgress(state, order)) {
+  if (!progress) return '';
   for (const [key,complete,partial] of [
     ['costed','Cost capture complete','Partially costed'],['arrived','Arrived in India','Partially arrived in India'],
     ['sailed','In transit','Partially in transit'],['loaded','Loaded','Partially loaded'],
     ['released','Container released','Partially released'],['booked','Booked','Partially booked'],
   ]) {
-    if (totals[key]>0) return totals[key] >= all ? complete : partial;
+    if (progress[key]>0) return progress[key] >= progress.required ? complete : partial;
   }
   return '';
 }

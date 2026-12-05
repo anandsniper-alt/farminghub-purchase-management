@@ -52,14 +52,17 @@ export function createNavigation(host){
  const {icon,esc,head,button}=host,ctx=host.context;
  const divisions=[['lae-import','LAE Import Order Management','overview','LAE_IMPORT'],['lae-domestic','LAE Domestic','domestic/models','LAE_DOMESTIC']];
  const laeModules=[
-  ['orders','Orders','orders','Import purchase orders, approvals, payments and follow-ups.','LAE_IMPORT'],
+  ['orders','LAE Purchase Order Module','orders','Purchase orders, production, QC and the order timeline.','LAE_IMPORT'],
+  ['payments','Import Payments','money','PI verification, payment capture, reconciliation and payment planning.','LAE_IMPORT'],
+  ['tasks','Order Follow-up','clock','Supplier follow-ups, owners, due dates and outcomes.','LAE_IMPORT'],
   ['scm','SCM','ship','Commercial invoices, container loading, RO tracking and arrival costing.','LAE_IMPORT'],
   ['lae-plm','PLM','box','Forecast model register and product specifications.','LAE_IMPORT'],
   ['domestic/models','Domestic','box','Milking machine BOMs, suppliers, price lists and purchase orders.','LAE_DOMESTIC'],
   ['purchase-analytics','Purchase Analytics','money','Stock aging, current stock costs, landing prices and RO costings.','LAE_IMPORT'],
   ['lae-sales-analytics','Sales Analytics','grid','Sales performance, stock coverage and purchase requirements.'],
  ];
- const work=[['overview','Overview','grid'],['orders','Order pipeline','orders'],['tasks','Tasks & follow-ups','clock'],['payments','Payments','money'],['flow-map','Purchase flow map','grid'],['documents','QC & documents','file']];
+ const work=[['overview','Overview','grid'],['orders','Order pipeline','orders'],['flow-map','Purchase flow map','grid'],['documents','QC & documents','file']];
+ const paymentPages=[['payments','Payment reconciliation','money'],['payment-planner','Payment planner','calendar']];
  const scmPages=[['scm','Invoices & RO tracking','ship'],['loading','Loading plans','box'],['shipments','Earlier shipments & freight rates','ship']];
  const domesticPages=[['models','Model BOMs','box'],['sets','Assembly BOMs','box'],['items','Item Master','orders'],['vendors','Supplier master','users'],['prices','Price lists','money'],['orders','Purchase orders','orders']];
  const purchaseReports=[['stock-aging','Stock Aging','clock','Age buckets, stock values and division allocations.'],['current-stock-costing','Current stock costing','money','Closing stock by item, barcode and warehouse.'],['landing-prices','Landing prices','money','Purchase prices and landed cost comparisons.'],['ro-costings','RO costings','money','RO-wise landed costs and supporting workings.']];
@@ -70,6 +73,8 @@ export function createNavigation(host){
   if(!canAccessView(view))return 'home';
   if(['lae-plm','plm','product'].includes(view))return 'plm';
   if(scmPages.some(([id])=>id===view))return 'scm';
+  if(['payments','payment-planner'].includes(view))return 'import-payments';
+  if(view==='tasks')return 'order-follow-up';
   if(view==='lae-sales-analytics')return 'analytics';
   if(view==='purchase-analytics'||purchaseReports.some(([id])=>id===view))return 'purchase-analytics';
   if(['bom-management','production-stock'].includes(view))return 'production';
@@ -107,6 +112,8 @@ export function createNavigation(host){
   if(laeAllowed()&&(ui.view==='division'&&ui.orderId==='lae'||ui.view==='order-management'&&ui.orderId!=='implements'))inside='<div class="nav-section-title">LAE Division</div>'+visibleLaeModules().map(([to,label,ic])=>nav(to,label,ic)).join('');
   if(section==='orders'&&laeImportAllowed()&&!['order-management','implements'].includes(ui.view))inside=laeBack+'<div class="nav-section-title">LAE Import Orders</div>'+work.map(([to,label,ic])=>nav(to,label,ic,activeView()===to)).join('')+nav('vms','Vendor Management System','users')+'<details class="nav-catalogues" '+(masters.some(([id])=>id===activeView())?'open':'')+'><summary>Master data & products</summary>'+masters.map(([to,label,ic])=>nav(to,label,ic,activeView()===to)).join('')+'</details>';
   if(section==='scm')inside=laeBack+'<div class="nav-section-title">SCM</div>'+scmPages.map(([to,label,ic])=>nav(to,label,ic,ui.view===to)).join('');
+  if(section==='import-payments')inside=laeBack+'<div class="nav-section-title">Import Payments</div>'+paymentPages.map(([to,label,ic])=>nav(to,label,ic,ui.view===to)).join('');
+  if(section==='order-follow-up')inside=laeBack+'<div class="nav-section-title">Order Follow-up</div>'+nav('tasks','Follow-up worklist','clock',ui.view==='tasks');
   if(section==='plm')inside=laeBack+'<div class="nav-section-title">PLM</div>'+nav('lae-plm','Forecast models','grid',ui.view==='lae-plm')+nav('plm','Technical products','box',activeView()==='plm');
   if(section==='purchase-analytics')inside=laeBack+nav('purchase-analytics','Purchase Analytics','grid',ui.view==='purchase-analytics')+purchaseReports.map(([to,label,ic])=>nav(to,label,ic,ui.view===to)).join('');
   if(ui.view==='implements')inside=nav('division/implements','Implements Division','arrow')+'<div class="nav-section-title">Implements purchase</div>'+(host.implementsSections||[]).map(([to,label,ic])=>nav('implements/'+to,label,ic,ui.orderId===to)).join('');
@@ -121,7 +128,7 @@ export function createNavigation(host){
   if(ui.view==='price-workings')inside='<div class="nav-section-title">Price list workings</div>'+nav('price-workings','Utility price','money',true);
   if(section==='vms')inside=nav('orders','Orders','arrow')+'<div class="nav-section-title">Vendor workspace</div>'+host.vmsNavigation();
   const options=(utilityAllowed()?'<optgroup label="Price list workings"><option value="price-workings">Utility price</option></optgroup>':'')+(laeAllowed()?'<optgroup label="LAE Division"><option value="division/lae">All LAE modules</option>'+visibleLaeModules().map(([to,label])=>'<option value="'+to+'">'+esc(label)+'</option>').join('')+'</optgroup>':'')+(showImplementsDivision()?'<optgroup label="Implements Division"><option value="division/implements">All Implements modules</option>'+(purchaseAllowed()?'<option value="implements-purchase">Rotavator purchasing</option>':'')+(bomAllowed()?'<option value="bom-management">BOM &amp; Syntax</option>':'')+(productionAllowed()?'<option value="production-stock">Production &amp; Stock</option>':'')+(planningAllowed()?'<option value="monthly-planning">Monthly plan entry</option>':'')+'</optgroup>':'');
-  const sectionLabel={vms:'VMS sections',scm:'SCM sections',plm:'PLM sections',orders:'Orders sections',domestic:'Domestic sections','purchase-analytics':'Purchase Analytics sections',analytics:'Sales Analytics sections'};
+  const sectionLabel={vms:'VMS sections',scm:'SCM sections',plm:'PLM sections',orders:'Orders sections','import-payments':'Import Payments sections','order-follow-up':'Order Follow-up sections',domestic:'Domestic sections','purchase-analytics':'Purchase Analytics sections',analytics:'Sales Analytics sections'};
   return '<aside id="purchase-navigation" class="sidebar module-sidebar" inert aria-hidden="true"><button type="button" class="brand brand-logo-block brand-home" data-action="nav" data-to="home" aria-label="Farming Hub home"><div class="brand-logo-shell"><img class="brand-logo" src="'+host.logo+'" alt="Farming Hub"></div></button><nav class="module-navigation" aria-label="'+(ui.view==='implements'?'Implements sections':sectionLabel[section]||'Workspace')+'">'+inside+'</nav><div class="sidebar-bottom">'+nav('settings','Users & settings','settings',ui.view==='settings')+nav('versions','Version & edit log','history',ui.view==='versions')+'<div class="module-switcher"><label for="module-select">Modules</label><select id="module-select"><option value="" selected disabled>Select module...</option>'+options+'</select></div></div></aside>';
  }
  const card=(title,description,to,ic,pending=false)=>'<a class="module-card '+(pending?'pending':'')+'" href="'+(to==='lae-sales-analytics'&&ctx().sandbox?'#/'+to:['lae-sales-analytics','price-workings','bom-management','production-stock','monthly-planning','implements-purchase'].includes(to)?moduleDestination(to):'#/'+to)+'"><span class="module-card-icon">'+icon(ic,24)+'</span><span class="module-card-copy"><h2>'+esc(title)+'</h2><p>'+esc(description)+'</p><span class="module-card-state">'+(pending?'Pending development':'Open '+(to.startsWith('division/')?'division':'module')+' '+icon('arrow',14))+'</span></span></a>';
@@ -140,6 +147,8 @@ export function createNavigation(host){
   else if(implementsView){parts.push(['division/implements','Implements Division']);if(ui.view==='implements')parts.push(['implements-purchase','Rotavator purchasing']);else if(ui.view==='bom-management')parts.push(['bom-management','BOM & Syntax']);else if(ui.view==='production-stock')parts.push(['production-stock','Production & Stock']);else if(ui.view==='monthly-planning')parts.push(['monthly-planning','Monthly plan entry']);else last='Implements Division';}
   else if(section==='analytics'){parts.push(['division/lae','LAE Division']);last='Sales Analytics';}
   else if(section==='scm'){parts.push(['division/lae','LAE Division'],['scm','SCM']);if(ui.view==='scm')last='SCM';}
+  else if(section==='import-payments'){parts.push(['division/lae','LAE Division'],['payments','Import Payments']);if(ui.view==='payment-planner')last='Payment planner';else if(ctx().ui.paymentOrderId)last='Order payment details';}
+  else if(section==='order-follow-up'){parts.push(['division/lae','LAE Division'],['tasks','Order Follow-up']);last='Order Follow-up';}
   else if(section==='plm'){parts.push(['division/lae','LAE Division'],['lae-plm','PLM']);if(ui.view==='lae-plm')last='PLM';if(ui.view==='product')parts.push(['plm','Technical products']);}
   else if(section==='purchase-analytics'){parts.push(['division/lae','LAE Division'],['purchase-analytics','Purchase Analytics']);if(ui.view==='purchase-analytics')last='Purchase Analytics';}
   else if(section==='domestic'){
@@ -156,7 +165,6 @@ export function createNavigation(host){
    else{parts.push(['orders','Orders']);if(ui.view==='orders')last='Orders';}
   }
   else if(section==='vms')parts.push(['division/lae','LAE Division'],['orders','Orders'],['vms','Vendor Management System']);
-  if(ui.view==='payment-planner')parts.push(['payments','Payments']);
   if(ui.view!=='home'&&last!==parts.at(-1)[1])parts.push([null,last]);const external=['price-workings','implements','bom-management','production-stock','monthly-planning'].includes(ui.view);
   return '<div class="breadcrumb">'+parts.map(([to,title],i)=>(i?icon('chevron',11):'')+(to&&i<parts.length-1?'<a href="'+(['price-workings','implements-purchase','bom-management','production-stock'].includes(to)?moduleDestination(to):(external?'/#/':'#/')+to)+'">'+esc(title)+'</a>':'<b>'+esc(title)+'</b>')).join('')+'</div>';
  }
@@ -169,12 +177,12 @@ export function createNavigation(host){
   if(view==='price-workings')return utilityAllowed();
   if(scmPages.some(([id])=>id===view))return laeImportAllowed();
   if(view==='purchase-analytics'||purchaseReports.some(([id])=>id===view))return laeImportAllowed();
-  if(view==='vms'||['order','product','payment-planner',...work.map(([id])=>id),...masters.map(([id])=>id)].includes(view))return laeImportAllowed();
+  if(view==='vms'||['order','product','payment-planner','payments','tasks',...work.map(([id])=>id),...masters.map(([id])=>id)].includes(view))return laeImportAllowed();
   return true;
  }
  function paymentSections(){
   if(!['payments','payment-planner'].includes(ctx().ui.view)||!laeImportAllowed())return '';
-  return '<nav class="tabs" aria-label="Payments sections">'+[['payments','Payments & settlement'],['payment-planner','Payment planner']].map(([to,label])=>'<button type="button" class="tab '+(ctx().ui.view===to?'active':'')+'" data-action="nav" data-to="'+to+'"'+(ctx().ui.view===to?' aria-current="page"':'')+'>'+label+'</button>').join('')+'</nav>';
+  return '<nav class="tabs" aria-label="Import Payments sections">'+[['payments','Payment reconciliation'],['payment-planner','Payment planner']].map(([to,label])=>'<button type="button" class="tab '+(ctx().ui.view===to?'active':'')+'" data-action="nav" data-to="'+to+'"'+(ctx().ui.view===to?' aria-current="page"':'')+'>'+label+'</button>').join('')+'</nav>';
  }
  const showImportTools=()=>area()==='orders'&&!['order-management','implements'].includes(ctx().ui.view);
  return {sidebar,home,divisionHub,orderHub,purchaseAnalyticsHub,breadcrumb,area,canAccessView,paymentSections,showImportTools};

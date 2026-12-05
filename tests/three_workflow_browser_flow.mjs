@@ -41,18 +41,25 @@ async function submit(){await page.locator('#dialog-form button[type=submit]').c
 async function files(label){const count=current.multiple?2:1;await page.locator('#dialog-form input[type=file]').setInputFiles(Array.from({length:count},(_,i)=>({name:current.id+'-'+label+'-'+(i+1)+'.txt',mimeType:'text/plain',buffer:Buffer.from('ISOLATED TEST EVIDENCE ONLY: '+current.id+' '+label+' '+(i+1))})));}
 async function login(role){if(managerOnly)assert.equal(role,'manager','Manager-only run cannot switch accounts');const signOut=page.getByRole('button',{name:'Sign out',exact:true});if(await signOut.count())await action('Sign out');await page.getByLabel(/^Email/).fill((role==='manager'?managerId:'u-'+role)+'@example.test');await page.getByLabel(/^Password/).fill(password);await action('Sign in');await signOut.waitFor();current.roles.add(role);current.activeRole=role;}
 async function screenshot(label){await page.screenshot({path:join(out,current.id+'-'+label+'.png'),fullPage:true});}
-async function overview(){await page.locator('.tab[data-action=tab][data-value=overview]').click();}
+async function overview(){
+ if(!page.url().endsWith('/order/'+current.orderId))await page.goto(origin+'/#/order/'+current.orderId);
+ await page.locator('.tab[data-action=tab][data-value=overview]').click();
+}
+async function paymentRecord(){
+ if(!page.url().endsWith('order='+current.orderId))await page.goto(origin+'/#/payments?order='+current.orderId);
+ await page.getByRole('heading',{name:/^Payment record/}).waitFor();
+}
 async function response(button,label){await action(button);await files(label);await fill('remarks','Isolated test: '+label);await submit();}
 function order(){return store.read().orders.find(o=>o.id===current.orderId);}
 async function settleOutstanding(){
- await page.locator('.tab[data-action=tab][data-value=finance]').click();
+ await paymentRecord();
  // Select only allocated milestones; settle BL balances after final BL is recorded.
  const {paymentSchedule}=await import('../shared/domain.mjs');
  const payable=(s,o)=>paymentSchedule(s,o).filter(m=>m.reported<m.amount&&(m.trigger==='PI'||m.shipmentId)&&(m.trigger!=='BL'||o.shipments.find(x=>x.id===m.shipmentId)?.blDate));
  const needsAuthorization=payable(store.read(),order()).filter(m=>!m.authorized);
- if(current.operator==='exec'&&needsAuthorization.length&&!false){check('Executive cannot authorize payment milestones',await page.locator('[data-action=authorize-payment]').count()===0);await login('manager');await page.locator('.tab[data-value=finance]').click();}
+ if(current.operator==='exec'&&needsAuthorization.length&&!false){check('Executive cannot authorize payment milestones',await page.locator('[data-action=authorize-payment]').count()===0);await login('manager');await paymentRecord();}
  for(const m of needsAuthorization){await page.locator('[data-action=authorize-payment][data-term="'+m.index+'"][data-shipment="'+(m.shipmentId||'')+'"]').click();await confirmReview();}
- if(current.operator==='exec'&&current.activeRole!=='exec'){await login('exec');await page.locator('.tab[data-value=finance]').click();}
+ if(current.operator==='exec'&&current.activeRole!=='exec'){await login('exec');await paymentRecord();}
  for(let safety=0;safety<10;safety++){
   const s=store.read(),o=s.orders.find(o=>o.id===order().id),due=payable(s,o).find(m=>m.authorized);
   if(!due)break;
@@ -88,7 +95,7 @@ async function workflow(config){
  await page.goto(origin+'/#/orders');await login(managerOnly?'manager':'exec');
  check('LAE order stages offer Awaiting PI without an acknowledgement filter',await page.locator('#status-filter option[value=AWAITING_PI]').count()===1&&await page.locator('#status-filter option[value=AWAITING_ACK]').count()===0);
  await action('Create purchase order');
- await select('vendorId','vendor-v30');await select('buyerId','u-exec');await select('priceListCurrency',config.priceListCurrency||config.currency);await select('currency',config.currency);if(config.priceListCurrency&&config.priceListCurrency!==config.currency){await fill('priceListFxRate','7.2');await fill('priceListFxDate',new Date().toISOString().slice(0,10));}await select('base-0','base-bs20');await fill('qty-0-GJ',config.quantity);await fill('baseprice-0',config.unitPrice);await select('terms',config.terms);check('Planning TAT is calculated and positive', Number(await page.locator('[name=planningTat]').inputValue())>0);check('PO number is automatic and read-only',await page.locator('[name=poNumberDisplay]').getAttribute('readonly')!==null&&await page.locator('[name=number]').count()===0);
+ await select('vendorId','vendor-v30');await select('buyerId','u-exec');await select('priceListCurrency',config.priceListCurrency||config.currency);await select('currency',config.currency);if(config.priceListCurrency&&config.priceListCurrency!==config.currency){await fill('priceListFxRate','7.2');await fill('priceListFxDate',new Date().toISOString().slice(0,10));}await select('base-0','base-bs20');await select('brand-0',seed.items.find(i=>i.baseId==='base-bs20'&&i.brandPrefix==='GJ').id);await fill('qty-0',config.quantity);await fill('baseprice-0',config.unitPrice);await select('terms',config.terms);check('Planning TAT is calculated and positive', Number(await page.locator('[name=planningTat]').inputValue())>0);check('PO number is automatic and read-only',await page.locator('[name=poNumberDisplay]').getAttribute('readonly')!==null&&await page.locator('[name=number]').count()===0);
  if(await page.locator('[name=productionOverrideReason]').count())await fill('productionOverrideReason','Isolated test product commitment.');
  await fill('notes','ISOLATED BROWSER TEST. No real purchase or payment.');await submit();current.orderId=page.url().split('/order/')[1];check('PO number matches permanent reference',order().number===store.read().recordReferences.entries[JSON.stringify(['orders','','',current.orderId])].reference);check('Draft created from Base Item and brand quantity',order().lines.length===1);
  await action('Submit for approval');check(managerOnly?'Purchase Manager can approve submitted PO':'Executive PO approval visibility follows the current policy',!!await page.getByRole('button',{name:'Approve & issue',exact:true}).count()===managerOnly);
@@ -101,14 +108,20 @@ async function workflow(config){
  await overview();
  if(config.id==='WF-B'){
   await page.locator('.po-cycle-rail [data-stage=PI_RECEIVED]').click();
-  await page.getByRole('dialog').getByRole('button',{name:'Record supplier PI',exact:true}).click();
- }else await action('Record supplier PI');
+  await page.getByRole('dialog').getByRole('button',{name:'Open Import Payments',exact:true}).click();
+  await page.getByRole('heading',{name:/^Payment record/}).waitFor();
+ }else{
+  await page.getByRole('link',{name:'Open Import Payments',exact:true}).click();
+  await page.getByRole('heading',{name:/^Payment record/}).waitFor();
+ }
+ await action('Upload PI');
  await fill('number',current.id+'-PI');await files('pi');await page.locator('[name=termsConfirmed]').check();await submit();
  check('PI retains all uploaded files without PO acknowledgement',!order().confirmation&&order().pi.fileIds.length===(config.multiple?2:1));
  await action('Verify PI');
  if(current.operator==='exec'&&!false){check('Executive verifies PI but cannot give final approval',order().pi.verifiedBy==='Purchase Executive'&&await page.getByRole('button',{name:'Approve PI',exact:true}).count()===0);await login('manager');}
  await action('Approve PI');check('PI received, verified and approved',order().pi.status==='APPROVED');
  if(current.operator==='exec')await login('exec');
+ await overview();
  await page.locator('.tab[data-action=tab][data-value=items]').click();
  await response('Submit artwork','artwork');
  if(!managerOnly||managerRelaxed){
@@ -122,11 +135,13 @@ async function workflow(config){
  if(advanceStatus.required)check('Supplier artwork confirmation is unavailable before the initial payment',await page.locator('[data-action=artwork-confirm]').count()===0);
  await overview();
  if(advanceStatus.required){
+  await paymentRecord();
   await action('Complete payment');await select('currency',config.currency);const advance=config.terms==='30-70'?0.3:0.1;await fill('amount',(config.quantity*config.unitPrice*advance).toFixed(2));await fill('invoiceRate','1');await fill('inrRate',config.currency==='CNY'?'12':'85');await fill('reference',current.id+'-ADV');await files('advance');await fill('remarks','Isolated test initial remittance.');await submit();
   check('Initial payment is recorded before supplier artwork, specifications and lead time',initialPaymentStatus(store.read(),order()).complete&&!order().artwork.supplierConfirmed&&!order().technicalConfirmation&&!productionLeadTimeConfirmed(order()));
  }else{
   check('Credit terms require no initial bank remittance',!store.read().payments.some(p=>p.allocations.some(a=>a.orderId===order().id)));
  }
+ await overview();
  if(managerOnly&&!managerRelaxed){await page.locator('.tab[data-action=tab][data-value=items]').click();await recordManagerBoundary();return;}
  await response('Supplier artwork confirmation','artwork-response');
  check('Supplier artwork acknowledgement is retained before technical confirmation',!!order().artwork.supplierConfirmed&&!order().technicalConfirmation);
@@ -163,10 +178,11 @@ async function workflow(config){
   await settleOutstanding();
  }
  // Record actual supplier realization separately from reported bank remittances.
- await page.locator('.tab[data-action=tab][data-value=finance]').click();
+ await paymentRecord();
  const payments=store.read().payments.filter(p=>p.allocations.some(a=>a.orderId===order().id));
  for(const p of payments)for(const a of p.allocations){await page.locator('[data-action=receipt][data-payment="'+p.id+'"][data-allocation="'+a.id+'"]').click();await fill('realizedAmount',(a.expectedMinor/100).toFixed(2));await fill('supplierRate','1');await files('realization-'+p.reference);await fill('remarks','Isolated supplier receipt acknowledgement.');await submit();}
  if(managerRelaxed){
+  await overview();
   await page.locator('.tab[data-action=tab][data-value=costing]').click();
   for(const [i,sh] of order().shipments.entries()){
    await page.locator('[data-action=arrival-cost-edit][data-shipment="'+sh.id+'"]').click();

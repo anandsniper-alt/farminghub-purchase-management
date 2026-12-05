@@ -1,10 +1,10 @@
 import {softwareReference} from '../shared/references.mjs';
-import {STAGES,canEdit,canPerformApproval,initialPaymentStatus,initialPaymentGateBlockers,productionLeadTimeConfirmed,productionLeadTimeGateBlockers,productionWindowMayStart,technicalConfirmationGateBlockers,supplierArtworkPaymentPending,shipmentTotals,scopeAllowed} from '../shared/domain.mjs';
+import {STAGES,canEdit,canPerformApproval,initialPaymentStatus,productionLeadTimeConfirmed,productionLeadTimeGateBlockers,productionWindowMayStart,technicalConfirmationGateBlockers,supplierArtworkPaymentPending,shipmentTotals,scopeAllowed} from '../shared/domain.mjs';
 import {shippingDocReadiness} from '../shared/shipping.mjs';
 import {arrivalCostingStatus} from '../shared/arrival-costing.mjs';
 import {PROCESS_EXEMPTIONS,PROCESS_ACTIONS,processGateDone,activeProcessExemptions,pendingProcessExemptions,canManageExemptions,processExemptionWindowOpen} from '../shared/process-exemptions.mjs';
 export const laePoStages=STAGES.slice(0,STAGES.findIndex(([key])=>key==='BOOKING')).flatMap(([key,label])=>{
- if(key==='SPEC_CONFIRM')return [['PAYMENT','Initial payment'],['ARTWORK','Supplier artwork confirmation'],[key,label],['LEAD_TIME_CONFIRMED','Production lead time confirmed']];
+ if(key==='SPEC_CONFIRM')return [['PAYMENT','Advance payment'],['ARTWORK','Supplier artwork confirmation'],[key,label],['LEAD_TIME_CONFIRMED','Production lead time confirmed']];
  if(['CONFIRM','ARTWORK','PAYMENT'].includes(key))return [];
  return [[key,key==='LEAD_TIME'?'Production window started':label]];
 });
@@ -22,7 +22,7 @@ const processTabs={PO_CREATED:'items',PO_SUBMITTED:'overview',PO:'overview',CONF
 processTabs.LEAD_TIME_CONFIRMED='overview';
 const laeProcessConcepts={
  LEAD_TIME_CONFIRMED:'After technical confirmation, check the agreed production days with the supplier and record the lead time for this PO revision.',
- PAYMENT:'After PI approval, record the actual bank advance with proof. Orders with no advance can proceed directly to supplier artwork confirmation.',
+ PAYMENT:'The advance status appears on this order timeline. Record and verify bank payment evidence in Import Payments. Orders with no advance can proceed directly to supplier artwork confirmation.',
  ARTWORK:'Artwork can be prepared and approved while payment is pending. Record the supplier’s reply for the current approved artwork after all required advances are recorded.',
  SPEC_CONFIRM:'After the supplier confirms the artwork, attach their confirmation of the technical specifications for the current PO revision.',
  LEAD_TIME:'The production window opens when the agreed production lead time is confirmed and the order is ready for sample completion.'
@@ -34,7 +34,6 @@ function actualActions(o,stage){
  const {state,user}=context(),edit=canEdit(user,o),lae=o.scope==='LAE_IMPORT',approve=c=>canPerformApproval(user,c,o.scope,null,state,o),b=(label,a)=>button(label,a,{id:o.id},'small primary');
  let out='';
  if(stage==='CONFIRM'&&!lae&&edit&&o.revisions.length)out=b('Record supplier reply','supplier');
- if(stage==='PI_RECEIVED'&&lae&&edit&&o.revisions.length)out=b('Record supplier PI','pi');
  if(stage==='SPEC_CONFIRM'&&edit&&o.pi?.status==='APPROVED'&&(!lae||!technicalConfirmationGateBlockers(state,o).length))out=b('Record technical confirmation','technical-confirm');
  if(stage==='LEAD_TIME_CONFIRMED'&&edit&&!o.manualClosed&&!productionLeadTimeGateBlockers(state,o).length)out=b('Confirm production lead time','confirm-lead-time');
  if(stage==='ARTWORK'){
@@ -51,11 +50,11 @@ function actualActions(o,stage){
  }
  if(stage==='BULK_QC'&&edit&&o.productionStartedAt&&!o.productionCompletedAt)out+=b('Record QC findings','bulk-qc');
  if(stage==='READY'&&edit&&o.productionStartedAt&&!o.productionCompletedAt)out+=b('Record production completion','complete-production');
- if(stage==='PAYMENT'&&approve('COMPLETE_INITIAL_PAYMENT')){
+
+ if(!lae&&stage==='PAYMENT'&&approve('COMPLETE_INITIAL_PAYMENT')){
   const payment=initialPaymentStatus(state,o);
-  if(payment.required&&!payment.complete&&(!lae||!initialPaymentGateBlockers(o).length))out+=b('Record initial payment','initial-payment');
- }
- return out;
+  if(payment.required&&!payment.complete)out+=b('Record initial payment','initial-payment');
+ } return out;
 }
 function history(o,stage){return (o.processExemptions||[]).filter(x=>x.stage===stage).slice().reverse().map(x=>'<div class="process-exemption-record">'+badge(x.status==='APPROVED'&&x.revision!==o.revision?'Replaced by PO revision':({APPROVED:'Exemption approved',FULFILLED:'Completed later',REVOKED:'Revoked',SUPERSEDED:'Replaced by PO revision',BOUNDARY_CLOSED:'Bypass closed at sample QC'}[x.status]||x.status),x.status==='FULFILLED'?'green':'amber')+' <span class="small muted">'+esc(softwareReference(context().state,'processExemptions',x.id,'orders',o.id))+'</span>'+' <b>'+esc(x.approvedBy)+'</b> · '+dt(x.approvedAt)+' · PO revision '+x.revision+(x.shipmentId?' · '+esc(o.shipments.find(s=>s.id===x.shipmentId)?.number):'')+'<p>'+esc(x.reason)+'</p><p>Status when approved: '+esc(x.observedStatus||'PENDING')+'</p><p>Allowed: '+x.actions.map(a=>esc(PROCESS_ACTIONS[a])).join(', ')+'</p><p>Responsible: '+esc(x.ownerName)+' · Due '+dt(x.due)+'</p>'+(x.revocationReason?'<p>Revoked: '+esc(x.revocationReason)+'</p>':'')+(x.status==='APPROVED'&&x.revision===o.revision&&canManageExemptions(context().user,o)?button('Revoke exemption','process-revoke',{id:o.id,exemption:x.id},'small ghost'):'')+'</div>').join('');}
 function modal(t,d){const {state,user}=context(),o=state.orders.find(o=>o.id===d.id),stage=d.stage==='SAMPLE_DONE'?'SAMPLE':d.stage,def=PROCESS_EXEMPTIONS[stage];if(t==='process-revoke')return {title:'Revoke exemption',sub:o.number,body:note('Future actions must pass the normal gate. Previously recorded payments or movements are retained.')+field('reason','Reason','','textarea',{required:true,full:true}),submit:'Revoke exemption'};
@@ -64,7 +63,7 @@ const st=status(o,d.stage),concept=(o.scope==='LAE_IMPORT'&&laeProcessConcepts[d
 const leadDate=stage==='LEAD_TIME_CONFIRMED'&&productionLeadTimeConfirmationDate(o);
 const blockers=st.done||o.scope!=='LAE_IMPORT'?[]:stage==='LEAD_TIME_CONFIRMED'?productionLeadTimeGateBlockers(state,o):stage==='SPEC_CONFIRM'?technicalConfirmationGateBlockers(state,o):[];
 if(!st.done&&o.scope==='LAE_IMPORT'&&stage==='SAMPLE'&&o.productionWindowStartedAt&&!productionLeadTimeConfirmed(o))blockers.push('Confirm the current supplier production lead time before recording the sample or approving sample QC.');
-return {title:stageTitle(o,d.stage)||'Process',sub:o.number,wide:true,submit:null,body:badge(st.label,st.done?'green':'amber')+'<p>'+esc(concept)+'</p>'+(leadDate?'<p>'+esc(o.productionDays)+' days · '+esc(dt(leadDate))+'</p>':'')+(blockers.length?note(esc(blockers[0]),'warn'):'')+(!st.done?'<div class="flex wrap">'+actualActions(o,stage)+'</div>':'')+'<div class="gap"></div>'+button('Open related page','process-open',{id:o.id,tab:processTabs[d.stage]},'small ghost')+(!st.done&&def&&canManageExemptions(user,o)&&processExemptionWindowOpen(o)&&o.revisions.length?button('Approve bypass / exemption','process-grant',{id:o.id,stage},'small primary'):'')+(!def?note('This stage cannot be bypassed. Pre-production sample QC and all later stages are mandatory; financial and identity controls also remain required.'):'')+'<div class="gap"></div>'+history(o,stage)};}
+return {title:stageTitle(o,d.stage)||'Process',sub:o.number,wide:true,submit:null,body:badge(st.label,st.done?'green':'amber')+'<p>'+esc(concept)+'</p>'+(leadDate?'<p>'+esc(o.productionDays)+' days · '+esc(dt(leadDate))+'</p>':'')+(blockers.length?note(esc(blockers[0]),'warn'):'')+(!st.done?'<div class="flex wrap">'+actualActions(o,stage)+'</div>':'')+'<div class="gap"></div>'+((o.scope==='LAE_IMPORT'&&['PI_RECEIVED','PI','PAYMENT'].includes(stage))?button('Open Import Payments','nav',{to:'payments?order='+encodeURIComponent(o.id)},'small primary','arrow'):button('Open related page','process-open',{id:o.id,tab:processTabs[d.stage]},'small ghost'))+(!st.done&&def&&canManageExemptions(user,o)&&processExemptionWindowOpen(o)&&o.revisions.length?button('Approve bypass / exemption','process-grant',{id:o.id,stage},'small primary'):'')+(!def?note('This stage cannot be bypassed. Pre-production sample QC and all later stages are mandatory; financial and identity controls also remain required.'):'')+'<div class="gap"></div>'+history(o,stage)};}
 function action(a,d){
  if(!a.startsWith('process-'))return false;
  if(d.stage==='CONFIRM'&&context().state.orders.find(o=>o.id===d.id)?.scope==='LAE_IMPORT')return true;

@@ -111,14 +111,19 @@ test('LAE purchase guidance proceeds from PI through advance, supplier artwork, 
  state.payments=state.payments.filter(p=>!p.allocations.some(a=>a.orderId===o.id));
  Object.assign(o,{confirmation:null,productionWindowStartedAt:null,productionStartedAt:null,productionCompletedAt:null,preproductionSample:null,processExemptions:[]});
  o.artwork.supplierConfirmed=null;
- const processUI=createProcessUI({context:()=>({state,user}),esc:String,button:(_label,action)=>`<button data-action="${action}">`,badge:String,note:String,dt:String});
+ const processUI=createProcessUI({context:()=>({state,user}),esc:String,button:(_label,action,data)=>`<button data-action="${action}"${data?.to?` data-to="${data.to}"`:''}>`,badge:String,note:String,dt:String});
  const dialog=stage=>processUI.modal('process-view',{stage,id:o.id}).body;
 
  o.pi.commitmentConfirmed=false;
  delete o.productionLeadTimeConfirmation;
  o.technicalConfirmation=null;
  assert.equal(orderProgress(state,o,user).action,'initial-payment');
- assert.match(dialog('PAYMENT'),/data-action="initial-payment"/);
+ for(const stage of ['PI_RECEIVED','PI','PAYMENT']){
+   const markup=dialog(stage);
+   const target='data-to="payments?order='+encodeURIComponent(o.id)+'"';
+   assert.equal(markup.split(target).length,2,stage+' offers one link to Import Payments');
+   assert.doesNotMatch(markup,/data-action="(?:pi|verify-pi|approve-pi|initial-payment)"/);
+  }
  assert.match(dialog('ARTWORK'),/data-action="artwork"/);
  assert.doesNotMatch(dialog('ARTWORK'),/data-action="artwork-confirm"/);
  assert.doesNotMatch(dialog('SPEC_CONFIRM'),/data-action="technical-confirm"/);

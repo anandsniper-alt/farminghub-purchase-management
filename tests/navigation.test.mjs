@@ -7,6 +7,11 @@ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 const icon=()=>'<svg></svg>';
 const host=(ui,user={role:'ADMIN'},sandbox=false)=>({context:()=>({ui,user,sandbox}),head:()=>'',button:()=>'',esc,icon,logo:'/logo.png',analyticsSections:LAE_ANALYTICS_SECTIONS,vmsNavigation:()=>'<div>Vendor sections</div>'});
 const purchaseReports=['stock-aging','current-stock-costing','landing-prices','ro-costings'];
+const laeModules=[
+ ['orders','LAE Purchase Order Module'],['payments','Import Payments'],['tasks','Order Follow-up'],
+ ['scm','SCM'],['lae-plm','PLM'],['domestic/models','Domestic'],
+ ['purchase-analytics','Purchase Analytics'],['lae-sales-analytics','Sales Analytics'],
+];
 const cardDestinations=html=>[...html.matchAll(/<a class="module-card [^"]*" href="([^"]+)"/g)].map(([,href])=>href);
 const currentSections=html=>[...html.matchAll(/data-to="([^"]+)" aria-current="page"/g)].map(([,to])=>to);
 
@@ -79,14 +84,14 @@ test('LAE Division opens each LAE module directly and preserves Utility and Impl
  const lae=nav.divisionHub('lae'),implementsHub=nav.divisionHub('implements');
  assert.deepEqual(
   [...lae.matchAll(/<a class="module-card [^"]*" href="([^"]+)"[^>]*>[\s\S]*?<h2>([^<]+)<\/h2>/g)].map(([,href,label])=>[href,label]),
-  [['#/orders','Orders'],['#/scm','SCM'],['#/lae-plm','PLM'],['#/domestic/models','Domestic'],['#/purchase-analytics','Purchase Analytics'],['/lae-analytics/','Sales Analytics']],
+  laeModules.map(([to,label])=>[to==='lae-sales-analytics'?'/lae-analytics/':'#/'+to,label]),
  );
  assert.deepEqual(cardDestinations(implementsHub),['/implements/#/models','/bom/','/production/','/planning/']);
  const categories=nav.orderHub();assert.ok(!categories.includes('href="#/order-management/implements"'));
  for(const [to,path] of [['division/implements','/#/division/implements'],['division/lae','/#/division/lae'],['purchase-analytics','/#/purchase-analytics'],['lae-sales-analytics','/lae-analytics/'],['implements-purchase','/implements/#/models'],['bom-management','/bom/'],['production-stock','/production/']])assert.equal(globalDestination(to),path);
  const sidebar=nav.sidebar();
  assert.match(sidebar,/<optgroup label="LAE Division">/);assert.match(sidebar,/<optgroup label="Implements Division">/);
- for(const [to,label] of [['orders','Orders'],['scm','SCM'],['lae-plm','PLM'],['domestic/models','Domestic'],['purchase-analytics','Purchase Analytics'],['lae-sales-analytics','Sales Analytics']])assert.ok(sidebar.includes('<option value="'+to+'">'+label+'</option>'),to);
+ for(const [to,label] of laeModules)assert.ok(sidebar.includes('<option value="'+to+'">'+label+'</option>'),to);
 });
 test('monthly planners see only their cost-free plan entry, even with mistaken commercial or production grants',()=>{
  const nav=createNavigation({...host({view:'home'}),context:()=>({ui:{view:'home'},user:{role:'PLAN_OPERATOR',scopes:['IMPLEMENTS_PLANNING','IMPLEMENTS_DOMESTIC','LAE_IMPORT','BOM_MANAGEMENT','PRODUCTION_MANAGEMENT']}})});
@@ -128,7 +133,7 @@ test('Thyagu scope combination shows Implements and Utility without LAE entries'
   for(const forbidden of ['href="#/division/lae"','data-to="division/lae"','value="vms"','href="#/overview"','href="#/domestic/models"'])assert(!html.includes(forbidden),forbidden);
  }
  const hub=nav.divisionHub('implements');for(const path of ['/implements/#/models','/bom/','/production/','/planning/'])assert(hub.includes('href="'+path+'"'));
- for(const view of ['overview','orders','vms','domestic','payments','loading'])assert.equal(nav.canAccessView(view),false,view);
+ for(const view of ['overview','orders','vms','domestic','payments','payment-planner','tasks','loading'])assert.equal(nav.canAccessView(view),false,view);
  assert.equal(nav.canAccessView('price-workings'),true);
  ui.view='overview';assert.equal(nav.area(),'home');assert(!nav.breadcrumb('Overview').includes('LAE'));assert.match(nav.breadcrumb('Overview'),/Module unavailable/);
 });
@@ -139,11 +144,11 @@ test('single-scope LAE accounts see only their assigned category and VMS require
   const own=scope==='LAE_IMPORT'?'overview':'domestic/models',other=scope==='LAE_IMPORT'?'domestic/models':'overview';
   assert.match(nav.home(),/href="#\/division\/lae"/);assert(nav.orderHub().includes('href="#/'+own+'"'));assert(!nav.orderHub().includes('href="#/'+other+'"'));
   assert.deepEqual(cardDestinations(nav.divisionHub('lae')),scope==='LAE_IMPORT'
-   ?['#/orders','#/scm','#/lae-plm','#/purchase-analytics','/lae-analytics/']
+   ?['#/orders','#/payments','#/tasks','#/scm','#/lae-plm','#/purchase-analytics','/lae-analytics/']
    :['#/domestic/models','/lae-analytics/']);
   assert.equal(nav.orderHub().includes('href="#/scm"'),scope==='LAE_IMPORT');
   assert.ok(!nav.divisionHub('lae').includes('href="#/vms"'));
-  assert.equal(nav.canAccessView('vms'),scope==='LAE_IMPORT');
+  for(const view of ['vms','payments','payment-planner','tasks'])assert.equal(nav.canAccessView(view),scope==='LAE_IMPORT',view);
   assert(!nav.orderHub().includes('Utility Division'));
   ui.orderId=scope==='LAE_IMPORT'?'lae-domestic':'lae-import';assert(!nav.orderHub().includes('class="module-card'));assert.equal(nav.canAccessView(),false);
   ui.view=scope==='LAE_IMPORT'?'domestic':'overview';assert.equal(nav.canAccessView(),false);assert(!nav.sidebar().includes('data-to="'+other+'"'));
@@ -193,15 +198,23 @@ test('forecast and technical product routes share the standalone LAE PLM module 
 test('purchase orders retains its scoped operations, supplier tools, and detail navigation',()=>{
  const ui={view:'order-management'},nav=createNavigation(host(ui));
  assert.deepEqual(cardDestinations(nav.orderHub()),['#/overview','#/scm','#/domestic/models']);
- for(const [view,orderId,active] of [['order','PO-123','orders'],['payment-planner',null,'payments']]){
+ for(const [view,orderId,active] of [['order','PO-123','orders'],['orders',null,'orders']]){
   ui.view=view;ui.orderId=orderId;
   const sidebar=nav.sidebar();
   assert.deepEqual(currentSections(sidebar),[active]);
-  for(const to of ['overview','orders','tasks','payments','flow-map','documents','vms','vendors','items','prices','plm'])assert.ok(sidebar.includes('data-to="'+to+'"'),to);
-  for(const to of purchaseReports)assert.ok(!sidebar.includes('data-to="'+to+'"'),to);
-  assert.match(nav.breadcrumb('Details'),/href="#\/orders">Orders<\/a>/);
+  for(const to of ['overview','orders','flow-map','documents','vms','vendors','items','prices','plm'])assert.ok(sidebar.includes('data-to="'+to+'"'),to);
+  for(const to of ['tasks','payments','payment-planner',...purchaseReports])assert.ok(!sidebar.includes('data-to="'+to+'"'),to);
+  if(view==='order')assert.match(nav.breadcrumb('Details'),/href="#\/orders">Orders<\/a>/);
   assert.equal(nav.showImportTools(),true);
  }
+ ui.view='tasks';ui.orderId=null;
+ assert.equal(nav.area(),'order-follow-up');
+ assert.match(nav.sidebar(),/aria-label="Order Follow-up sections"/);
+ assert.deepEqual(currentSections(nav.sidebar()),['tasks']);
+ assert.match(nav.breadcrumb('Order Follow-up'),/href="#\/division\/lae">LAE Division<\/a>/);
+ assert.match(nav.breadcrumb('Order Follow-up'),/<b>Order Follow-up<\/b>/);
+ for(const to of ['orders','payments','payment-planner','scm'])assert.ok(!nav.sidebar().includes('data-to="'+to+'"'),to);
+ assert.equal(nav.showImportTools(),false);
  ui.view='domestic';ui.orderId='po-123';
  assert.deepEqual(currentSections(nav.sidebar()),['domestic/orders']);
  assert.match(nav.breadcrumb('Details'),/href="#\/domestic\/orders">Purchase orders<\/a>/);
@@ -271,18 +284,30 @@ test('technical, unassigned and inactive profiles do not receive LAE or Utility 
 });
 
 
-test('Payment planner is nested under Payments, with scoped entry and return navigation',()=>{
+test('Import Payments owns reconciliation, order payment details, and the scoped Payment planner',()=>{
  const nav=createNavigation(host({view:'payment-planner'}));
- assert.equal(nav.area(),'orders');assert.equal(nav.canAccessView(),true);
- assert.ok(!nav.sidebar().includes('data-to="payment-planner"'));
- assert.ok(nav.sidebar().includes('data-to="payments" aria-current="page"'));
- assert.match(nav.breadcrumb('Payment planner'),/href="#\/payments">Payments<\/a>/);
+ assert.equal(nav.area(),'import-payments');assert.equal(nav.canAccessView(),true);
+ assert.match(nav.sidebar(),/aria-label="Import Payments sections"/);
+ assert.deepEqual(currentSections(nav.sidebar()),['payment-planner']);
+ assert.match(nav.sidebar(),/data-to="payments"[^>]*>.*Payment reconciliation/);
+ const trail=nav.breadcrumb('Payment planner');
+ assert.match(trail,/href="#\/division\/lae">LAE Division<\/a>/);
+ assert.match(trail,/href="#\/payments">Import Payments<\/a>/);
+ assert.equal((trail.match(/href="#\/payments"/g)||[]).length,1);
+ assert.match(trail,/<b>Payment planner<\/b>/);
  assert.match(nav.paymentSections(),/data-to="payment-planner" aria-current="page"/);
  const payments=createNavigation(host({view:'payments'}));
+ assert.deepEqual(currentSections(payments.sidebar()),['payments']);
  assert.match(payments.paymentSections(),/data-to="payments" aria-current="page"/);
  assert.ok(payments.paymentSections().includes('data-to="payment-planner"'));
- const denied=createNavigation({...host({view:'payment-planner'}),context:()=>({ui:{view:'payment-planner'},user:{role:'VIEWER',scopes:['UTILITY_DOMESTIC']}})});
- assert.equal(denied.canAccessView(),false);assert.equal(denied.paymentSections(),'');
+ const detail=createNavigation(host({view:'payments',paymentOrderId:'PO-123'}));
+ assert.match(detail.breadcrumb('Import Payments'),/href="#\/payments">Import Payments<\/a>/);
+ assert.match(detail.breadcrumb('Import Payments'),/<b>Order payment details<\/b>/);
+ for(const view of ['payments','payment-planner','tasks']){
+  const denied=createNavigation(host({view},{role:'VIEWER',scopes:['UTILITY_DOMESTIC']}));
+  assert.equal(denied.canAccessView(),false);assert.equal(denied.paymentSections(),'');
+  assert.doesNotMatch(denied.sidebar(),/data-to="(?:payments|payment-planner|tasks)"/);
+ }
 });
 test('shared navigation starts closed and inaccessible even with stale mobile-open state',()=>{
  for(const view of ['overview','domestic','vms','purchase-analytics',...purchaseReports,'lae-sales-analytics','implements','bom-management','production-stock','monthly-planning']){
