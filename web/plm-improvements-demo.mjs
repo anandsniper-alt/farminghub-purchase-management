@@ -116,6 +116,8 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
 
  function rerender(focus) {
   if(disposed)return;
+  const extra=document.getElementById('plm-task-extra');
+  if(draft&&extra)draft.extraOpen=extra.open;
   render();
   if(focus)document.getElementById(focus)?.focus({preventScroll:true});
  }
@@ -134,7 +136,7 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
    select('product','Product',option('','All products',f.product)+products.map(p=>option(p.code,p.code+' · '+p.name,f.product)).join(''))}
    ${select('owner','Owner',option('','All owners',f.owner)+owners.map(id=>option(id,person(id),f.owner)).join(''))}
    ${select('status','Status',option('','All statuses',f.status)+options(tasks?taskStates:['Active',...states],f.status))}
-   ${tasks?select('costCenterId','Requested for',option('','All cost centres',f.costCenterId)+centres.map(c=>option(c.id,c.name,f.costCenterId)).join('')):''}
+   ${tasks?select('costCenterId','Cost centre',option('','Any cost centre',f.costCenterId)+centres.map(c=>option(c.id,c.name,f.costCenterId)).join('')):''}
    ${tasks?select('source','Task source',option('','All tasks',f.source)+option('project','NPD task',f.source)+option('model','SKU improvement task',f.source)):''}
    ${tasks&&f.source==='project'?select('type','Task type',option('','All types',f.type)+taskTypes.map(([id,label])=>option(id,label,f.type)).join('')+option('unclassified','Unclassified',f.type)):''}
    ${tasks?`<label class="plm-demo-check"><input type="checkbox" id="plm-filter-overdue" data-plm-filter="overdue"${f.overdue?' checked':''}> Overdue only</label>`:''}
@@ -171,7 +173,7 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
  function taskTable(rows,forProject,centres) {
   if(!rows.length)return '<p class="plm-demo-empty">'+(forProject?'No tasks match these filters.':'No tasks assigned yet.')+'</p>';
   return `<div class="table-wrap plm-demo-table" role="region" aria-label="${forProject?'Project tasks':'Improvement tasks'}" tabindex="0"><table><thead><tr>
-   <th scope="col">Task</th>${forProject?'<th scope="col">Item code</th>':''}<th scope="col">Owner</th><th scope="col">Requested for</th><th scope="col">Due date</th><th scope="col">Status</th><th scope="col">Actions</th>
+   <th scope="col">Task</th>${forProject?'<th scope="col">Item code</th>':''}<th scope="col">Owner</th><th scope="col">Cost centre</th><th scope="col">Due date</th><th scope="col">Status</th><th scope="col">Actions</th>
    </tr></thead><tbody>${rows.map(row=>{const {code,record,task}=row;return `<tr><td><button type="button" class="plm-demo-task-link" data-action="plm-demo-sku-task-detail" data-category="${esc(row.category)}" data-id="${esc(task.id)}">${esc(task.title)}</button>${forProject?`<small>${esc(record?'SKU improvement · '+record.title:typeLabel(task.type))}</small>`:''}${task.details?`<details class="plm-demo-task-details"><summary>Details</summary><p>${esc(task.details)}</p></details>`:''}</td>
    ${forProject?`<td>${code?`<span class="plm-demo-code">${esc(code)}</span>`:'Project level'}</td>`:''}
    <td>${esc(person(task.owner))}</td><td>${esc(centreLabel(centres,task.costCenterId))}</td><td>${esc(dt(task.due))}${overdue(task)?`<small class="plm-demo-overdue">Overdue</small>`:''}</td><td>${taskStatusControl(record,task)}</td>
@@ -201,7 +203,7 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
   return `<section class="panel plm-demo-detail"><header class="plm-demo-detail-header"><div><p class="plm-demo-product-line">${esc(row.category)}${code?' · '+esc(code):''}</p>
    <h2 id="plm-task-title" tabindex="-1">${esc(task.title)}</h2></div>${taskStatusControl(record,task)}</header>
    <div class="plm-demo-detail-body"><dl class="plm-demo-facts"><div><dt>Assigned to</dt><dd>${esc(person(task.owner))}</dd></div><div><dt>Due date</dt><dd>${esc(dt(task.due))}</dd></div>
-    <div><dt>Requested for cost centre</dt><dd>${esc(centreLabel(data.costCentres,task.costCenterId))}</dd></div></dl>
+    <div><dt>Cost centre</dt><dd>${esc(centreLabel(data.costCentres,task.costCenterId))}</dd></div></dl>
    <p>${esc(record?record.title:typeLabel(task.type))}</p>${task.details?`<p class="plm-demo-task-notes">${esc(task.details)}</p>`:''}
    <div class="plm-demo-detail-links">${taskActions(row,true)}${!record||['Open','In progress'].includes(record.status)?makeButton('Add subtask','add-subtask',{id:task.id},'small ghost','plus'):''}</div>
    ${task.reviewState==='Pending'?`<div class="plm-demo-review"><span>Completion review requested by ${esc(person(task.reviewRequestedBy))}.</span>${task.reviewRequestedBy!==list.actor()?`<div>${makeButton('Approve completion','approve-task',{id:task.id},'small')}${makeButton('Return for work','reject-task',{id:task.id},'small ghost')}</div>`:''}</div>`:''}
@@ -318,32 +320,63 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
   return `<label for="plm-field-${key}">${label}${type==='textarea'?`<textarea id="plm-field-${key}" name="${key}" rows="3" maxlength="${max}"${mandatory}>${esc(value)}</textarea>`:`<input id="plm-field-${key}" name="${key}" type="${type}" value="${esc(value)}"${type==='text'?` maxlength="${max}"`:''}${mandatory}>`}</label>`;
  }
 
- function selectField(label,key,items,required=true) {
-  return `<label for="plm-field-${key}">${label}<select id="plm-field-${key}" name="${key}"${required?' required':''}>${items}</select></label>`;
+ function selectField(label,key,items,required=true,disabled=false) {
+  return `<label for="plm-field-${key}">${label}<select id="plm-field-${key}" name="${key}"${required?' required':''}${disabled?' disabled':''}>${items}</select></label>`;
+ }
+
+ function draftActions(saveLabel) {
+  if(draft.confirmDiscard)return `<p class="plm-demo-alert" role="alert">Discard your unsaved changes?</p><div class="plm-demo-actions">${makeButton('Keep editing','keep')}${makeButton('Discard draft','discard',{},'danger')}</div>`;
+  return `<div class="plm-demo-actions">${makeButton('Cancel','cancel')}<button class="button primary" type="submit">${saveLabel}</button></div>`;
  }
 
  function draftMarkup(data) {
   if(!draft)return '';
-  const {kind,values,confirmDiscard}=draft,record=data.improvements.find(r=>r.id===draft.id);
-  const productTask=kind==='product-edit'?data.productTasks.find(t=>t.id===draft.id):null;
-  const parent=['subtask','sku-edit','comment'].includes(kind)?projectTasks(data).find(row=>row.task.id===draft.id):null;
-  const projectCategory=kind==='product-new'?draft.id||values.category:productTask?.category;
-  const projectItems=data.products.filter(p=>p.category===projectCategory);
+  const {kind,values,id}=draft;
+  const record=data.improvements.find(r=>r.id===id);
+  const parent=['subtask','sku-edit','product-edit','comment'].includes(kind)?projectTasks(data).find(row=>row.task.id===id):null;
+  if(kind==='comment'||kind==='outcome'){
+   const comment=kind==='comment',context=parent?.task.title||record?.title;
+   return `<section class="panel plm-demo-draft" aria-labelledby="plm-draft-heading"><div class="plm-demo-section-head"><div><h2 id="plm-draft-heading" tabindex="-1">${comment?'Add task comment':'Close improvement'}</h2>${context?`<p>${esc(context)}</p>`:''}</div></div><form id="plm-demo-draft-form">${comment?input('Comment','comment',{type:'textarea',max:1000}):input('Review outcome and evidence reference','outcome',{type:'textarea',max:1200})}${draftActions(comment?'Save comment':'Save and close')}</form></section>`;
+  }
+  const isImprovement=kind==='new';
+  const isProjectTask=kind==='product-edit'||kind==='product-new';
+  const projectCategory=kind==='product-new'?id||values.category:parent?.category;
   const owner=selectField('Owner','owner',option('','Select owner',values.owner)+data.owners.map(id=>option(id,person(id),values.owner)).join(''));
-  const isNew=kind==='new',isProjectTask=kind==='product-new'||kind==='product-edit',isTask=isProjectTask||['task','subtask','sku-edit'].includes(kind);
-  const title=isNew?'New SKU improvement':kind==='product-edit'?'Edit NPD task':kind==='sku-edit'?'Edit SKU improvement task':kind==='subtask'?'Add subtask':kind==='product-new'?'New NPD task':kind==='comment'?'Add task comment':isTask?'Add task':'Close improvement';
-  const context=parent?`${parent.category} · ${parent.task.title}`:isProjectTask&&projectCategory?projectCategory:record?`${record.code} · ${record.title}`:'';
-  const taskFields=`${input('Task title','title')}${owner}${input('Due date','due',{type:'date'})}`;
-  const centreOptions=option('','No cost centre',values.costCenterId||'')+data.costCentres.map(c=>option(c.id,c.name,values.costCenterId)).join('');
-  const typeOptions=option('','Select task type',values.type)+taskTypes.map(([id,label])=>option(id,label,values.type)).join('');
-  const categoryField=kind==='product-new'&&!draft.id?selectField('Category project','category',option('','Select a project',values.category)+options([...new Set(data.products.map(p=>p.category))].sort(),values.category)):'';
-  const itemOptions=option('','Project level',values.code)+projectItems.map(p=>option(p.code,p.code+' · '+p.name,values.code)).join('');
-  const fields=isNew?`<div class="plm-demo-form-grid">${selectField('Product','code',option('','Select product',values.code)+data.products.map(p=>option(p.code,p.code+' · '+p.name,values.code)).join(''))}${input('Improvement title','title')}${owner}${selectField('Priority','priority',options(['High','Normal','Low'],values.priority))}${input('Target date','due',{type:'date'})}</div><div class="plm-demo-form-grid">${input('Current issue','description',{type:'textarea',max:1200})}${input('Proposed change','proposedChange',{type:'textarea',max:1200})}</div>`:
-   isTask?`<div class="plm-demo-form-grid">${categoryField}${isProjectTask?selectField('Task type','type',typeOptions)+selectField('Item code (optional)','code',itemOptions,false):''}${taskFields}${selectField('Requested for cost centre','costCenterId',centreOptions,false)}</div>${isProjectTask||kind==='sku-edit'||kind==='subtask'?input('Details (optional)','details',{type:'textarea',max:1200,required:false}):''}`:kind==='comment'?input('Comment','comment',{type:'textarea',max:1000}):input('Review outcome and evidence reference','outcome',{type:'textarea',max:1200});
-  return `<section class="panel plm-demo-draft" aria-labelledby="plm-draft-heading"><div class="plm-demo-section-head"><div><h2 id="plm-draft-heading" tabindex="-1">${title}</h2>${context?`<p>${esc(context)}</p>`:''}</div></div>
-   <form id="plm-demo-draft-form">${fields}${confirmDiscard?'<p class="plm-demo-alert" role="alert">Discard the unsaved changes in this form?</p>':''}
-    <div class="plm-demo-actions">${confirmDiscard?makeButton('Keep editing','keep')+makeButton('Discard draft','discard',{},'danger'):
-     makeButton('Cancel','cancel')+`<button class="button primary" type="submit">${isNew?'Save improvement':isTask?'Save task':kind==='comment'?'Save comment':'Save and close'}</button>`}</div></form></section>`;
+  const titles={'product-new':'New NPD task','product-edit':'Edit NPD task','sku-edit':'Edit SKU task',subtask:'New subtask',task:'New SKU task',new:'New SKU improvement'};
+  const saveLabel=kind.endsWith('-edit')?'Save changes':isImprovement?'Create improvement':kind==='subtask'?'Create subtask':'Create task';
+  const context=kind==='subtask'?parent?.task.title:parent?.record?.title||record?.title;
+  const skuOptions=items=>items.map(p=>option(p.code,p.code+' · '+p.name,values.code)).join('');
+  const categories=[...new Set(data.products.map(p=>p.category))].sort();
+  let scope='',extra='',centre='';
+  if(isProjectTask){
+   scope=kind==='product-new'&&!id?selectField('Category project','category',option('','Select a category',values.category)+options(categories,values.category)):
+    `<div class="plm-compose-fixed"><span>Category project</span><strong>${esc(projectCategory)}</strong></div>`;
+   scope+=selectField('Task type','type',option('','Select task type',values.type)+taskTypes.map(([key,label])=>option(key,label,values.type)).join(''));
+  }else if(isImprovement){
+   scope=selectField('Product','code',option('','Select product',values.code)+skuOptions(data.products));
+  }
+  if(!isImprovement){
+   const editing=kind.endsWith('-edit');
+   const wasUnassigned=editing&&!parent?.task.costCenterId;
+   const choices=data.costCentres.filter(c=>!c.historical||(editing&&c.id===parent?.task.costCenterId));
+   const centreOptions=option('',wasUnassigned?'Unassigned':'Select a cost centre',values.costCenterId)+
+    choices.map(c=>option(c.id,c.historical?c.name+' (previous)':c.name,values.costCenterId)).join('');
+   centre=selectField('Cost centre','costCenterId',centreOptions,!wasUnassigned);
+  }
+  if(isProjectTask){
+   const itemField=selectField('Item code','code',option('',projectCategory?'All items in this category':'Select a category first',values.code)+skuOptions(data.products.filter(p=>p.category===projectCategory)),false,!projectCategory);
+   extra=`<details id="plm-task-extra" class="plm-compose-extra"${draft.extraOpen?' open':''}><summary>Item code <small>Optional</small></summary><div>${itemField}</div></details>`;
+  }
+  const notes=isImprovement?input('Current issue','description',{type:'textarea',max:1200})+input('Proposed change','proposedChange',{type:'textarea',max:1200}):
+   input('Details (optional)','details',{type:'textarea',max:1200,required:false});
+  return `<section class="plm-compose" aria-labelledby="plm-draft-heading">
+   <header class="plm-compose-head"><h1 id="plm-draft-heading" tabindex="-1">${titles[kind]}</h1>${context?`<p>${esc(context)}</p>`:''}</header>
+   <form id="plm-demo-draft-form" class="plm-compose-form">
+    <div class="plm-compose-grid"><div class="plm-compose-brief">${input(isImprovement?'Improvement title':'Task title','title')}${centre}${scope}${notes}</div>
+     <section class="plm-compose-assignment" aria-labelledby="plm-compose-assigned"><h2 id="plm-compose-assigned">Assignment</h2>${owner}${input(isImprovement?'Target date':'Due date','due',{type:'date'})}${isImprovement?selectField('Priority','priority',options(['High','Normal','Low'],values.priority)):''}</section>
+     ${extra}</div>
+    <footer class="plm-compose-foot">${draftActions(saveLabel)}</footer>
+   </form></section>`;
  }
 
  function page() {
@@ -366,6 +399,10 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
      ${showFilters?`<section class="plm-demo-toolbar" aria-label="Improvement filters">${filtersMarkup(products,data.owners,records.length)}</section>`:''}${backlog(records,products)}`;
    }
   }
+  if(draft&&!['outcome','comment'].includes(draft.kind)){
+   const backLabel=view==='tasks'?(activeTask?'Back to task':'Back to NPD tasks'):(selected?'Back to improvement':'Back to SKU improvements');
+   return `<div class="plm-demo plm-demo-simple plm-compose-page"><div class="plm-compose-back">${makeButton(backLabel,'cancel',{},'small ghost','arrow')}</div>${stale()?'<p role="alert">Refresh Task Manager to load the latest saved records.</p>':''}${feedback}${content}</div>`;
+  }
   return `<div class="plm-demo plm-demo-simple">
    <header class="plm-demo-top"><h1>Task Manager</h1><div class="plm-demo-header-actions"><a class="button small" href="#/plm-complaints">Complaints</a>${live?makeButton('Refresh','refresh',{},'small ghost'):''}</div>${tabs}</header>
    ${live&&!canWrite()?'<p role="status">Read-only access</p>':''}${stale()?'<p role="alert">The shared workspace has changed or could not be reloaded. Refresh to see the latest saved records.</p>':''}${feedback}${content}</div>`;
@@ -378,15 +415,18 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
 
  function showForm(kind,id) {
   if(draft?.dirty){error='Save or discard the current draft first.';rerender('plm-demo-error');return;}
-  const target=['product-edit','sku-edit','subtask'].includes(kind)?projectTasks(model.read()).find(row=>row.task.id===id):null;
+  const taskData=['product-edit','sku-edit','subtask'].includes(kind)?model.read():null;
+  const target=taskData?projectTasks(taskData).find(row=>row.task.id===id):null;
   const task=target?.task;
   const values=kind==='new'?{code:filters[view].product||contextProduct,priority:'Normal'}:
    kind==='product-new'?{code:product===projectOnly?'':product,type:'general',owner:list.actor()}:
-   kind==='subtask'&&task?{owner:task.owner,due:task.due,costCenterId:task.costCenterId}:
+   kind==='subtask'&&task?{owner:task.owner,due:task.due,costCenterId:taskData.costCentres.find(c=>c.id===task.costCenterId&&!c.historical)?.id||''}:
    task?{title:task.title,owner:task.owner,due:task.due,type:task.type==='unclassified'?'':task.type,code:task.code,details:task.details,costCenterId:task.costCenterId}:{};
   taskFiles=null;
-  draft={kind,id,dirty:false,values};
-  rerender('plm-draft-heading');
+  const opener=document.activeElement?.closest('[data-action]');
+  const returnAction=opener?{...opener.dataset}:null;
+  draft={kind,id,dirty:false,values,returnAction,extraOpen:Boolean(values.code)};
+  rerender(['comment','outcome'].includes(kind)?'plm-draft-heading':'plm-field-title');
   document.getElementById('plm-draft-heading')?.scrollIntoView({block:'nearest'});
  }
 
@@ -466,10 +506,22 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
   if(action==='confirm-file'||action==='keep-file'){confirmFile=action==='confirm-file'?id:'';rerender('plm-files-heading');return;}
   if(action==='download-file'||action==='delete-file'){void actOnFile(action,id,dataset.category);return;}
   if(action==='cancel'||action==='keep'||action==='discard'){
-   if(action==='keep')draft.confirmDiscard=false;
-   else if(action==='cancel'&&draft.dirty)draft.confirmDiscard=true;
-   else draft=null;
-   rerender(draft?'plm-draft-heading':view==='tasks'?(activeTask?'plm-task-title':'plm-project-title'):(selected?'plm-detail-title':'plm-model-category'));return;
+   if(!draft)return;
+   if(action==='keep'){
+    draft.confirmDiscard=false;rerender('plm-draft-heading');return;
+   }
+   if(action==='cancel'&&draft.dirty){
+    draft.confirmDiscard=true;rerender();
+    document.querySelector('[data-action="plm-demo-keep"]')?.focus();return;
+   }
+   const {returnAction}=draft;
+   draft=null;
+   rerender(view==='tasks'?(activeTask?'plm-task-title':taskLayout==='category'?'plm-layout-category':'plm-project-title'):(selected?'plm-detail-title':'plm-model-category'));
+   if(returnAction){
+    const opener=[...document.querySelectorAll('.plm-demo [data-action]')].find(el=>Object.entries(returnAction).every(([key,value])=>el.dataset[key]===value));
+    opener?.focus();
+   }
+   return;
   }
   if(action==='review')runUpdate(()=>model.sendForReview(id),'Improvement sent for review.','plm-detail-title');
   if(action==='reopen')runUpdate(()=>model.reopenImprovement(id),'Improvement reopened.','plm-detail-title');
@@ -564,10 +616,10 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
    message='';error='';rerender('plm-filter-query');return true;
   }
   if(event.target.id!=='plm-demo-draft-form')return false;
-  if(!draft||saving||!canWrite())return true;
+  if(!draft||draft.confirmDiscard||saving||!canWrite())return true;
   const {id,kind}=draft, values=Object.fromEntries(new FormData(event.target));
   draft.values={...draft.values,...values};draft.dirty=true;
-  const taskMessage=kind==='comment'?'Comment saved.':kind==='sku-edit'||kind==='product-edit'?'Task updated.':'Task assigned.';
+  const taskMessage=kind==='comment'?'Comment saved.':kind==='sku-edit'||kind==='product-edit'?'Task updated.':'Task created.';
   runUpdate(async()=>{
    if(kind==='new'){selected=await model.createImprovement(values);if(disposed)return;resetView('improvements');if(improvementCategory)improvementCategory=productCategory(model.read().products,values.code);writeRoute();}
    else if(kind==='task')await model.addTask(id,values,list.actor());
@@ -578,16 +630,21 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
     await model.updateSkuTask(source.record.id,id,values,list.actor());
    }
    else if(kind==='product-new'||kind==='product-edit'){
-    if(kind==='product-new')await model.createProjectTask(id||values.category,values,list.actor());
-    else await model.updateProductTask(id,values,list.actor());
+    if(kind==='product-new'){
+     const project=id||values.category;
+     const created=await model.createProjectTask(project,values,list.actor());
+     if(disposed)return;
+     category=project;activeTask=created;
+     if(taskLayout==='category')taskLayout='list';
+    }else await model.updateProductTask(id,values,list.actor());
     if(disposed)return;
     if(product===projectOnly?values.code:product&&product!==values.code)product='';
     filters.tasks=defaults();
-    writeRoute();
+    writeRoute(kind==='product-new');
    }
    else await model.closeImprovement(id,values.outcome);
    draft=null;
-  },kind==='new'?'Improvement saved.':kind==='outcome'?'Improvement closed.':taskMessage,view==='tasks'?'plm-project-title':'plm-detail-title');
+  },kind==='new'?'Improvement saved.':kind==='outcome'?'Improvement closed.':taskMessage,view==='tasks'?(kind==='product-new'||activeTask?'plm-task-title':'plm-project-title'):'plm-detail-title');
   return true;
  }
 

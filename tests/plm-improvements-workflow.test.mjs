@@ -7,8 +7,52 @@ const products = [{code:'M-98',name:'Machine 98',category:'Machines'}];
 const owners = [inspector,manager,staff];
 const today = () => '2026-12-05', now = () => '2026-12-05T12:00:00.000Z';
 const load = (payload,actor,canReview = false) => createPlmImprovementWorkflow({payload,products,owners,actor,canReview,today,now});
-const task = {title:'Check bearing',owner:inspector,due:today(),costCenterId:'TN'};
+const task = {title:'Check bearing',owner:inspector,due:today(),costCenterId:'TN_B2B'};
 const improvement = {code:'M-98',description:'Bearing needs review',proposedChange:'Inspect drawing',priority:'High',...task};
+
+test('new NPD tasks, SKU tasks and subtasks use the five PLM cost centres', () => {
+  const workflow=load(null,inspector);
+  const centres=workflow.read().costCentres;
+  assert.deepEqual(centres.map(c=>c.name),['All','TN B2B','TN B2C','HYD','KARNAL']);
+  const imp=workflow.execute('createImprovement',[improvement]);
+  for(const {id} of centres){
+    const input={...task,type:'general',costCenterId:id};
+    const project=workflow.execute('createProjectTask',['Machines',input]);
+    const sku=workflow.execute('addTask',[imp,input]);
+    const sub=workflow.execute('createSubtask',[project,{title:'Check part'}]);
+    const saved=load(workflow.snapshot(),staff).read();
+    assert.ok([project,sub].every(key=>saved.productTasks.find(t=>t.id===key).costCenterId===id));
+    assert.equal(saved.improvements[0].tasks.find(t=>t.id===sku).costCenterId,id);
+  }
+  for(const invalid of ['',undefined,'TN','AP','HR','other']){
+    const input={...task,type:'general',costCenterId:invalid};
+    assert.throws(()=>workflow.execute('createProjectTask',['Machines',input]),/cost centre/);
+    assert.throws(()=>workflow.execute('addTask',[imp,input]),/cost centre/);
+  }
+});
+
+test('historical assignments survive unrelated edits and require an explicit replacement for a new task', () => {
+  const workflow=load(null,inspector);
+  const imp=workflow.execute('createImprovement',[improvement]);
+  const project=workflow.execute('createProjectTask',['Machines',{...task,type:'general'}]);
+  const sku=workflow.execute('addTask',[imp,task]);
+  const old=workflow.snapshot();
+  old.productTasks[0].costCenterId='TN';
+  delete old.improvements[0].tasks[0].costCenterId;
+  const current=load(old,inspector);
+  const {costCenterId,...fields}=task;
+  current.execute('updateProductTask',[project,{...fields,type:'general'}]);
+  current.execute('updateSkuTask',[imp,sku,{title:'Check drawing'}]);
+  assert.equal(current.read().productTasks[0].costCenterId,'TN');
+  assert.equal(current.read().improvements[0].tasks[0].costCenterId,'');
+  assert.deepEqual(current.read().costCentres.find(c=>c.historical),{id:'TN',name:'Tamil Nadu',historical:true});
+  assert.throws(()=>current.execute('createSubtask',[project,{title:'Check part'}]),/cost centre/);
+  current.execute('updateProductTask',[project,{...fields,type:'general',costCenterId:'TN_B2C'}]);
+  current.execute('updateSkuTask',[imp,sku,{costCenterId:'ALL'}]);
+  assert.equal(current.read().productTasks[0].costCenterId,'TN_B2C');
+  assert.equal(current.read().improvements[0].tasks[0].costCenterId,'ALL');
+  assert.throws(()=>current.execute('updateProductTask',[project,{...fields,type:'general',costCenterId:'TN'}]),/cost centre/);
+});
 
 test('the server workspace starts empty and every logged change uses the authenticated actor and service time', () => {
   const empty = load(undefined,inspector);
@@ -22,16 +66,20 @@ test('the server workspace starts empty and every logged change uses the authent
     assert.deepEqual(empty.snapshot(),original);
   }
   const id = empty.execute('createImprovement',[improvement]);
-  const taskId = empty.execute('addTask',[id,{...task,creator:manager,activity:[]}]);
+  assert.throws(()=>empty.execute('addTask',[id,{...task,details:'x'.repeat(1201)}]), /at most 1200/);
+  const taskId = empty.execute('addTask',[id,{...task,details:'  Check the updated drawing.  ',creator:manager,activity:[]}]);
   empty.execute('recordTaskFileActivity',[taskId,'Added evidence', 'file-one']);
   const record = empty.read().improvements[0];
   assert.equal(id,'IMP-0001');
   assert.equal(record.tasks[0].creator,inspector);
+  assert.equal(record.tasks.length,1);
+  assert.equal(record.tasks[0].details,'Check the updated drawing.');
   assert.deepEqual(record.tasks[0].activity.at(-1),{action:'file',fileId:'file-one',actor:inspector,at:now(),text:'Added evidence'});
   assert.ok(record.history.every(event => event.actor === inspector && event.date === today() && event.at === now()));
   const snapshot = empty.snapshot();
   const reloaded = load(snapshot,staff);
   reloaded.execute('updateSkuTask',[id,taskId,{title:'Checked'}]);
+  assert.equal(reloaded.read().improvements[0].tasks[0].details,'Check the updated drawing.');
   assert.equal(snapshot.improvements[0].tasks[0].title,task.title);
   assert.equal(reloaded.read().improvements[0].tasks[0].activity.at(-1).actor,staff);
   assert.throws(() => reloaded.execute('recordTaskFileActivity',[taskId,'Missing ID','']));

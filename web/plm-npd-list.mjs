@@ -4,7 +4,7 @@ const typeNames = {general:'General task', requirement:'New requirement', improv
 const roleNames = {all:'All tasks', assigned:'Assigned to me', creator:'Set by me', assisting:'Assisting', following:'Following'};
 const deadlineNames = {late:'Overdue', today:'Due today', week:'Next 7 days', none:'No deadline'};
 const groupNames = {flat:'Flat list', tree:'Subtasks under parent', project:'By project', projectTree:'By project and parent'};
-const columnNames = {title:'Task name', status:'Status', due:'Deadline', owner:'Assignee', activity:'Activity', project:'Project', code:'Item code', creator:'Creator', type:'Task type', cost:'Requested for', participants:'Participants', observers:'Observers', tags:'Tags', id:'Task ID', important:'Priority', reviewRequired:'Check upon completion', reviewState:'Completion review'};
+const columnNames = {title:'Task name', status:'Status', due:'Deadline', owner:'Assignee', activity:'Activity', project:'Project', code:'Item code', creator:'Creator', type:'Task type', cost:'Cost centre', participants:'Participants', observers:'Observers', tags:'Tags', id:'Task ID', important:'Priority', reviewRequired:'Check upon completion', reviewState:'Completion review'};
 const startColumns = ['title', 'status', 'due', 'owner', 'activity'];
 const baseFilters = () => ({role:'all', query:'', status:'', deadline:'', owner:'', code:'', cost:'', type:'', source:'', preset:''});
 const baseView = () => ({...baseFilters(), columns:[...startColumns], sort:'activity', direction:'desc', grouping:'flat'});
@@ -169,7 +169,7 @@ export function createNpdTaskList({esc,dt,today,storage,model,render,policy,pers
       ${metaSelect('code','Item code',all('All item codes',[['@project','Project level'],...projectsProducts.map(p=>[p.code,p.code+' · '+p.name])]),view.code)}
       ${metaSelect('source','Task source',all('All sources',[['npd','NPD task'],['sku','SKU improvement task']]),view.source)}
       ${metaSelect('type','NPD task type',all('All types',Object.entries(typeNames)),view.type)}
-      ${metaSelect('cost','Requested for',all('All cost centres',source.costCentres.map(c=>[c.id,c.name])),view.cost)}
+      ${metaSelect('cost','Cost centre',all('Any cost centre',source.costCentres.map(c=>[c.id,c.name])),view.cost)}
     </div>${button('Clear filters','clear', '', 'npd-link')}</div>`;
   }
   function settingsPanel() {

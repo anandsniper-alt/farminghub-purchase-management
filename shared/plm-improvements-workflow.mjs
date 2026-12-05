@@ -1,4 +1,16 @@
-import {COST_CENTRES} from './cost-centres.mjs';
+const taskCostCentres = [
+  {id:'ALL', name:'All'},
+  {id:'TN_B2B', name:'TN B2B'},
+  {id:'TN_B2C', name:'TN B2C'},
+  {id:'HYD', name:'HYD'},
+  {id:'KARNAL', name:'KARNAL'}
+];
+// Tasks in the original register used the PO destination codes.
+const previousTaskCentres = [
+  {id:'TN', name:'Tamil Nadu', historical:true},
+  {id:'AP', name:'Andhra Pradesh', historical:true},
+  {id:'HR', name:'Haryana', historical:true}
+];
 
 const priorities = ['High', 'Normal', 'Low'];
 const improvementStatuses = ['Open', 'In progress', 'In review', 'Closed'];
@@ -16,11 +28,10 @@ function option(value, choices, label) {
   return value;
 }
 
-function optionalCostCentre(value = '') {
-  if (value !== '' && !COST_CENTRES.some(centre => centre.id === value)) {
-    throw new Error('Select a valid cost centre.');
-  }
-  return value;
+function taskCostCentre(value, previous) {
+  if (taskCostCentres.some(centre => centre.id === value)) return value;
+  if (value === previous && (value === '' || previousTaskCentres.some(centre => centre.id === value))) return value;
+  throw new Error('Select a cost centre for this task.');
 }
 
 function dateValue(value) {
@@ -76,28 +87,34 @@ export function createTaskOperations({
     };
     const visible = tasks => tasks.filter(task => task && !task.deletedAt).map(projectTask);
     const improvements = store.improvements.map(item => ({...item,tasks:visible(item.tasks)}));
-    const trashedTasks = taskEntries().filter(({task}) => task.deletedAt).map(({task,item}) => ({
+    const entries = taskEntries();
+    const trashedTasks = entries.filter(({task}) => task.deletedAt).map(({task,item}) => ({
       ...projectTask(task), improvementId:item?.id ?? null, code:item?.code ?? task.code,
       category:item ? products.find(product => product.code === item.code)?.category ?? item.category ?? '' : task.category
     }));
-    return structuredClone({improvements, productTasks:visible(store.productTasks), trashedTasks, products, owners, costCentres:COST_CENTRES,
+    const usedCentres = new Set(entries.map(({task}) => task.costCenterId));
+    const historical = previousTaskCentres.filter(c => usedCentres.has(c.id));
+    return structuredClone({improvements, productTasks:visible(store.productTasks), trashedTasks, products, owners, costCentres:[...taskCostCentres,...historical],
       persistence:persistence()});
   }
-  function productTaskFields(category, input) {
+  function taskDetails(value) {
+    const details = String(value ?? '').trim();
+    if (details.length > 1200) throw new Error('Task details must be at most 1200 characters.');
+    return details;
+  }
+  function productTaskFields(category, input, previousCentre) {
     const code = input.code ?? '';
     if (code !== '' && !products.some(product => product.category === category && product.code === code)) {
       throw new Error('Select a product in this category.');
     }
-    const details = String(input.details ?? '').trim();
-    if (details.length > 1200) throw new Error('Task details must be at most 1200 characters.');
     return {
       code,
       title:requiredText(input.title, 'Task title', 100),
       owner:option(input.owner, owners, 'owner'),
-      costCenterId:optionalCostCentre(input.costCenterId),
+      costCenterId:taskCostCentre(input.costCenterId, previousCentre),
       due:dateValue(input.due),
       type:option(input.type, projectTaskTypes, 'task type'),
-      details
+      details:taskDetails(input.details)
     };
   }
   function findProductTask(id) {
@@ -140,8 +157,9 @@ export function createTaskOperations({
   function updateProductTask(id, input, actor = defaultActor) {
     const task = findProductTask(id);
     option(actor, owners, 'user');
-    const costCenterId = Object.hasOwn(input, 'costCenterId') ? input.costCenterId : task.costCenterId;
-    Object.assign(task, productTaskFields(task.category, {...input, costCenterId}));
+    const previousCentre = task.costCenterId ?? '';
+    const costCenterId = Object.hasOwn(input, 'costCenterId') ? input.costCenterId : previousCentre;
+    Object.assign(task, productTaskFields(task.category, {...input, costCenterId}, previousCentre));
     stamp(task, 'edit', 'Edited task details', actor, now());
     save();
   }
@@ -173,8 +191,9 @@ export function createTaskOperations({
     const task = newTask({
       id:nextTaskId(item),
       title:requiredText(input.title, 'Task title', 100),
+      details:taskDetails(input.details),
       owner:option(input.owner, owners, 'owner'),
-      costCenterId:optionalCostCentre(input.costCenterId),
+      costCenterId:taskCostCentre(input.costCenterId),
       due:dateValue(input.due)
     },actor);
     item.tasks.push(task);
@@ -241,11 +260,9 @@ export function createTaskOperations({
     const task = item.tasks.find(entry => entry.id === taskId && !entry.deletedAt);
     if (!task) throw new Error('Task not found.');
     const merged = {...task,...input};
-    const details = String(merged.details ?? '').trim();
-    if (details.length > 1200) throw new Error('Task details must be at most 1200 characters.');
     Object.assign(task,{
       title:requiredText(merged.title,'Task title',100), owner:option(merged.owner,owners,'owner'),
-      due:dateValue(merged.due), costCenterId:optionalCostCentre(merged.costCenterId), details
+      due:dateValue(merged.due), costCenterId:taskCostCentre(merged.costCenterId ?? '', task.costCenterId ?? ''), details:taskDetails(merged.details)
     });
     stamp(task,'edit','Edited task details',actor,now());
     record(item,actor + ' edited task: ' + task.title,actor);
@@ -253,12 +270,10 @@ export function createTaskOperations({
   function createSubtask(parentId, input, actor = defaultActor) {
     const {task:parent,item} = activeEntry(sourceIndex(),parentId);
     if (item) requireEditable(item);
-    const details = String(input.details ?? '').trim();
-    if (details.length > 1200) throw new Error('Task details must be at most 1200 characters.');
     const fields = {
-      parentId, details, title:requiredText(input.title,'Task title',100),
+      parentId, details:taskDetails(input.details), title:requiredText(input.title,'Task title',100),
       owner:option(input.owner ?? parent.owner,owners,'owner'), due:dateValue(input.due ?? parent.due),
-      costCenterId:optionalCostCentre(input.costCenterId ?? parent.costCenterId)
+      costCenterId:taskCostCentre(input.costCenterId ?? parent.costCenterId)
     };
     if (!item) Object.assign(fields,{category:parent.category,code:parent.code,type:parent.type});
     const id = nextTaskId(item);

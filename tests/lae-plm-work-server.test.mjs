@@ -11,7 +11,7 @@ import {PlmWorkStore} from '../server/lae-plm-work.mjs';
 import {importPlmForecast} from '../server/lae-plm-forecast.mjs';
 
 const category = 'Test projects', second = 'Second project';
-const task = {title:'Check document',owner:'editor',type:'general',due:'2026-12-20'};
+const task = {title:'Check document',owner:'editor',type:'general',due:'2026-12-20',costCenterId:'HYD'};
 const filename = 'Drawing notes.txt', contents = Buffer.from('Checked drawing dimensions.');
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'fh-plm-'));
