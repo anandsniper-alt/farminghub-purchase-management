@@ -53,7 +53,7 @@ function hasJpegStructure(bytes) {
   return false;
 }
 
-function imageType(bytes) {
+export function imageType(bytes) {
   if (hasPngStructure(bytes)) return 'image/png';
   if (hasJpegStructure(bytes)) return 'image/jpeg';
   if (bytes.length >= 26 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.readUInt32LE(4) === bytes.length - 8 &&

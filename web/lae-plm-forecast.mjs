@@ -6,7 +6,7 @@ export function createLaePlmForecastUI({context,api,esc,head,button,render}){
  function load(account){
   const current={account,status:'loading'};
   request=current;
-  api('/lae-plm-forecast').then(data=>{
+  current.promise=api('/lae-plm-forecast').then(data=>{
    if(request!==current)return;
    if(!Array.isArray(data.items)||(!data.source&&data.items.length))throw new Error('The forecast response is incomplete.');
    current.data=data;
@@ -16,13 +16,14 @@ export function createLaePlmForecastUI({context,api,esc,head,button,render}){
    current.status='error';
    current.message=error.message;
   }).finally(()=>{
-   if(request===current&&context().ui.view==='lae-plm')render();
+   if(request===current&&['lae-plm','plm-complaints'].includes(context().ui.view))render();
   });
  }
 
  function page(){
-  const {ui,user,state,sandbox}=context();
-  const heading=head('LAE Division','PLM','Browse the forecast model register and open technical product records.','<a class="button" href="#/plm">Technical products</a>');
+  const {ui,user,state,sandbox,plmImprovementsDemo}=context();
+  const tracker=plmImprovementsDemo?'<a class="button primary" href="#/plm-improvements">Task Manager</a>':'';
+  const heading=head('LAE Division','PLM','Browse the forecast model register and open technical product records.',tracker+'<a class="button" href="#/plm">Technical products</a><a class="button" href="#/plm-complaints">Product complaints</a>');
   const refresh=sandbox?'':button('Refresh forecast','plm-forecast-refresh',{},'small ghost');
   let catalog;
   if(sandbox){
@@ -45,9 +46,11 @@ export function createLaePlmForecastUI({context,api,esc,head,button,render}){
    if(base.scope==='LAE_IMPORT'&&base.code&&!(sandbox&&base.demo))byCode.set(base.code,byCode.has(base.code)?null:base);
   }
   function product(item){
-   if(!byCode.has(item.code))return sandbox?'No local technical match':'Forecast only';
+   const taskLink=plmImprovementsDemo&&(sandbox?plmImprovementsDemo.hasProduct(item.code):Boolean(item.category&&item.code))?`<a class="small" href="#/plm-improvements?product=${esc(encodeURIComponent(item.code))}">NPD tasks</a>`:'';
    const base=byCode.get(item.code);
-   return base?'<a href="#/product/'+esc(encodeURIComponent(base.id))+'">Open technical product</a>':'Multiple technical matches';
+   const complaintLink='<a class="small" href="#/plm-complaints?'+(base?'base='+esc(encodeURIComponent(base.id)):'code='+esc(encodeURIComponent(item.code)))+'">Complaints</a>';
+   const technicalLink=base?'<a href="#/product/'+esc(encodeURIComponent(base.id))+'">Open technical product</a>':byCode.has(item.code)?'Multiple technical matches':sandbox?'No local technical match':'Forecast only';
+   return technicalLink+(taskLink?'<div>'+taskLink+'</div>':'')+'<div>'+complaintLink+'</div>';
   }
   const headers=['Model code','Model name','Product category','Engine / specification','Grade','Source SKU status','Source row','Technical product'];
   const value=v=>v==null||v===''?'—':esc(String(v));
@@ -57,5 +60,23 @@ export function createLaePlmForecastUI({context,api,esc,head,button,render}){
    (rows.map(item=>'<tr>'+[...fields,'sourceRow'].map(key=>'<td>'+value(item[key])+'</td>').join('')+'<td>'+product(item)+'</td></tr>').join('')||'<tr><td colspan="8">'+(items.length?'No models match your search.':'The source sheet contains no models.')+'</td></tr>')+
    '</tbody></table></div></section>';
  }
- return {page,clear};
+ function catalog(){
+  const {sandbox,user}=context();
+  if(sandbox)return globalThis.window?.FH_PLM_FORECAST_CATALOG;
+  const account=JSON.stringify([user.id,user.role,user.scopes]);
+  if(request?.account!==account)load(account);
+  return request?.data;
+ }
+ async function loadCatalog(){
+  const {sandbox,user}=context();
+  if(sandbox)return globalThis.window?.FH_PLM_FORECAST_CATALOG;
+  const account=JSON.stringify([user.id,user.role,user.scopes]);
+  if(request?.account!==account||request.status==='error')load(account);
+  const current=request;
+  await current.promise;
+  if(request!==current)throw new Error('Reopen the product list for the current account.');
+  if(current.status!=='ready')throw new Error(current.message||'The forecast register is unavailable.');
+  return current.data;
+ }
+ return {page,clear,catalog,loadCatalog};
 }

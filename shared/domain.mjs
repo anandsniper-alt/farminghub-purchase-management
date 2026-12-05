@@ -257,6 +257,7 @@ export function scopeAllowed(u,scope){return !!u&&u.active!==false&&(u.role==='A
 export const canApprove=(u,scope='LAE_IMPORT')=>scopeAllowed(u,scope)&&['ADMIN','MANAGER'].includes(u.role);
 export const canCreate=(u,scope='LAE_IMPORT')=>scopeAllowed(u,scope)&&['ADMIN','MANAGER','EXECUTIVE'].includes(u.role);
 export const canProductApprove=u=>scopeAllowed(u,'LAE_IMPORT')&&['ADMIN','PRODUCT_MANAGER'].includes(u.role);
+export const canRecordComplaint=(u,scope='LAE_IMPORT')=>scopeAllowed(u,scope)&&(canCreate(u)||(scope==='LAE_IMPORT'&&canProductApprove(u)));
 // Approval actions have explicit roles; management/edit capabilities remain separate.
 export const APPROVAL_ROLES=Object.freeze({FINALIZE_ARRIVAL_COSTING:'MANAGER',REOPEN_ARRIVAL_COSTING:'MANAGER',RETURN_ORDER:'MANAGER',APPROVE_ORDER:'MANAGER',APPROVE_AMENDMENT:'MANAGER',APPROVE_PI:'MANAGER',AUTHORIZE_PAYMENT:'MANAGER',VOID_PAYMENT:'MANAGER',APPROVE_ARTWORK:'PRODUCT_MANAGER',APPROVE_SPEC:'PRODUCT_MANAGER',REJECT_SPEC:'PRODUCT_MANAGER',APPROVE_BRAND_DELTA:'PRODUCT_MANAGER',APPROVE_BRAND_ARTWORK:'PRODUCT_MANAGER'});
 export const APPROVAL_ASSIGNABLE_ROLES=Object.freeze(['MANAGER','PRODUCT_MANAGER','EXECUTIVE']);
@@ -664,11 +665,48 @@ function dPaymentReplacement(state,p,user,now){
  ensure(!same.some(x=>x.status!=='VOID'),'Bank reference already exists on an active payment.');
  ensure(!same.length||old&&same.every(x=>lineage.has(x.id)),'Bank reference already exists. Use Replace voided payment with a reason.');return old;
 }
-/** Atomic domain command. Permission checks are not delegated to the browser UI. */
-export function execute(input,command,user,{now=new Date().toISOString(),id=()=>crypto.randomUUID()}={}){
- return dExecute(clone(input),command,user,{now,id});
+function resolveComplaintTarget(state, payload, user, readComplaintForecast) {
+ const {itemId, baseId, productCode} = payload;
+ for (const value of [itemId, baseId, productCode]) ensure(value == null || typeof value === 'string', 'Select a valid product or branded SKU.');
+ const code = text(productCode).toUpperCase();
+ const item = itemId ? state.items.find(row => row.id === itemId) : null;
+ ensure(!itemId || item?.baseId, 'Select a branded SKU linked to a master product.');
+ if (item) {
+  ensure(item.scope && canRecordComplaint(user, item.scope), 'This item is outside your assigned division.', 'FORBIDDEN');
+  ensure(item.active !== false && text(item.brand) && text(item.code), 'Select an active ERP SKU with a recorded brand.');
+  ensure(!baseId || item.baseId === baseId, 'The branded SKU does not belong to the selected master product.');
+ }
+ const selectedBaseId = item?.baseId || baseId;
+ let base;
+ if (selectedBaseId) {
+  base = state.bases.find(row => row.id === selectedBaseId);
+  ensure(base, 'Select a valid master product.');
+ } else {
+  ensure(code, 'Select a master product.');
+  const bases = state.bases.filter(row => row.scope === 'LAE_IMPORT' && text(row.code).toUpperCase() === code);
+  ensure(bases.length < 2, 'Multiple master products share this code. Select the master product explicitly.');
+  base = bases[0];
+ }
+ if (base) {
+  ensure(base.scope && canRecordComplaint(user, base.scope) && (!item || item.scope === base.scope), 'The product or branded SKU is outside your assigned division.', 'FORBIDDEN');
+  ensure(base.code && (!code || text(base.code).toUpperCase() === code), 'The product code does not match the selected master product.');
+  return {scope:base.scope, baseId:base.id, baseItemCode:base.code, productName:base.productName ?? null,
+   itemId:item?.id ?? null, erpItemCode:item?.code ?? null, targetType:item ? 'SKU' : 'PRODUCT',
+   ...(item ? {brand:item.brand, brandPrefix:item.brandPrefix ?? null} : {})};
+ }
+ const forecast = readComplaintForecast?.();
+ const matches = forecast?.items?.filter(row => text(row.code).toUpperCase() === code) ?? [];
+ ensure(matches.length === 1, 'Select a model with a unique product code in the current LAE forecast.');
+ const model = matches[0];
+ return {scope:'LAE_IMPORT', baseId:null, baseItemCode:model.code, productName:model.name ?? null,
+  itemId:null, erpItemCode:null, targetType:'PRODUCT', forecastRevision:forecast.revision};
 }
-function dExecute(state,command,user,{now,id},projection=false){
+
+/** Atomic domain command. Permission checks are not delegated to the browser UI. */
+export function execute(input,command,user,{now=new Date().toISOString(),id=()=>crypto.randomUUID(),readComplaintForecast}={}){
+ return dExecute(clone(input),command,user,{now,id,readComplaintForecast});
+}
+function dExecute(state,command,user,{now,id,readComplaintForecast},projection=false){
  ensure(user?.id&&user.active!==false,'An active login is required.','FORBIDDEN');if(!projection)ensureOrderSerials(state);const ctx={now,id,user,command:command.type},p=command.payload||{};let result={};const type=command.type;
  if(!projection){try{ensureRecordReferences(state);}catch(e){throw new RuleError(e.message);}}
  const touched=new Set(),usedExemptions=new Map();const order=(edit=true)=>{const o=dFindOrder(state,p.orderId,user,edit);touched.add(o.id);return o;};const log=(o,action,summary,old=null,updated=null)=>{touched.add(o.id);return dEvent(state,ctx,'order',o.id,action,summary,old,updated);};
@@ -958,7 +996,29 @@ function dExecute(state,command,user,{now,id},projection=false){
  }else if(type==='SAVE_ITEM'){
   ensure(canCreate(user),'No item-edit access.','FORBIDDEN');const b=state.bases.find(b=>b.id===p.baseId);ensure(b,'Select an explicit base product.');ensure(scopeAllowed(user,b.scope),'This base product is outside your assigned division.','FORBIDDEN');if(p.id)ensure(state.items.some(i=>i.id===p.id&&scopeAllowed(user,i.scope)),'This item is outside your assigned division.','FORBIDDEN');const brand=state.brands.find(x=>x.name===p.brand&&x.active);ensure(brand,'Select an active brand.');ensure(state.categories.some(c=>key(c.name)===key(p.category)&&c.active),'Select an active LAE category.');ensure(key(p.code)&&text(p.name),'Item code and name are required.');ensure(!state.items.some(x=>key(x.code)===key(p.code)&&x.id!==p.id),'Item code already exists.');ensure(!state.items.some(x=>x.id!==p.id&&x.baseId===b.id&&x.brandPrefix===brand.prefix),'This Base Item Code already has an ERP item for the selected brand.');let i=state.items.find(x=>x.id===p.id);const old=i?clone(i):null,identityChanged=!!i&&(key(i.code)!==key(p.code)||i.baseId!==b.id||i.brand!==brand.name||i.brandPrefix!==brand.prefix),used=!!i&&state.orders.some(o=>o.lines.some(l=>l.itemId===i.id));if(identityChanged){ensure(canApprove(user,b.scope),'Purchase Manager or Admin access is required to correct an item or brand code.','FORBIDDEN');ensure(text(p.identityReason),'Explain why the Item Master identity is being corrected.');if(used)ensure(i.baseId===b.id,'A used item cannot move to another Base Item Code or supplier; create a new ERP item.');}const delta=p.brandDelta||{...(i?.brandDelta?clone(i.brandDelta):{decals:'',packaging:'',labels:'',colourNotes:'',remarks:''}),branding:brand.name,packaging:text(p.artworkNotes)||text(i?.brandDelta?.packaging)};const f={code:key(p.code),erpItemCode:key(p.code),name:text(p.name),description:text(p.description),category:key(p.category),baseId:b.id,baseItemCode:b.code,brandPrefix:brand.prefix,vendorCode:state.vendors.find(v=>v.id===b.vendorId).code,brand:brand.name,brandDelta:clone(delta),brandDeltaStatus:'PENDING',artworkNotes:brandDeltaSummary(delta)||text(p.artworkNotes),artworkRevisions:i?.artworkRevisions||[],active:p.active!==false,status:'MAPPED',scope:'LAE_IMPORT',updatedAt:now};if(i)Object.assign(i,f);else{ i={id:id(),...f};state.items.push(i);}if(identityChanged)dEvent(state,ctx,'item',i.id,'ITEM_IDENTITY_CORRECTED','ERP item / brand code corrected; issued PO snapshots remain unchanged.',old,{...clone(i),identityReason:text(p.identityReason)});else dEvent(state,ctx,'item',i.id,'ITEM_SAVED','Operational brand SKU saved.',old,i);result={id:i.id};
  }else if(type==='ADD_COMPLAINT'){
-  ensure(canCreate(user),'Purchase / PLM access is required to record complaints.','FORBIDDEN');const i=state.items.find(i=>i.id===p.itemId&&i.baseId);ensure(i,'Select an ERP Item Code.');ensure(scopeAllowed(user,i.scope),'This item is outside your assigned division.','FORBIDDEN');ensure(text(p.summary),'Complaint summary is required.');ensure(['MINOR','MODERATE','MAJOR','CRITICAL'].includes(key(p.severity)),'Select complaint severity.');const files=(p.fileIds||[]).map(fid=>{const f=dEvidence(state,fid,null,i.scope);return {fileId:f.id,name:f.name};});state.complaints=state.complaints||[];const c={id:id(),itemId:i.id,erpItemCode:i.code,baseId:i.baseId,baseItemCode:state.bases.find(b=>b.id===i.baseId)?.code,severity:key(p.severity),summary:text(p.summary),remarks:text(p.remarks),documents:files,status:'OPEN',at:now,by:user.name};state.complaints.push(c);dEvent(state,ctx,'item',i.id,'COMPLAINT_RECORDED','After-sales complaint recorded against ERP Item Code and rolled up to Base Item Code.',null,c);result={id:c.id};
+  ensure(canRecordComplaint(user),'Purchase / PLM access is required to record complaints.','FORBIDDEN');
+  const target=resolveComplaintTarget(state,p,user,readComplaintForecast);
+  const severity=key(p.severity),summary=text(p.summary),remarks=text(p.remarks);
+  ensure(summary,'Complaint summary is required.');
+  ensure(['MINOR','MODERATE','MAJOR','CRITICAL'].includes(severity),'Select complaint severity.');
+  ensure(p.fileIds==null||Array.isArray(p.fileIds),'Select valid complaint evidence files.');
+  const documents=(p.fileIds??[]).map(fileId=>{
+   ensure(typeof fileId==='string'&&fileId,'Select a valid complaint evidence file.');
+   const file=dEvidence(state,fileId,null,target.scope);
+   ensure((file.orderIds||[]).every(orderId=>state.orders.some(order=>order.id===orderId&&order.scope===target.scope)),
+    'Complaint evidence must belong to the same division.','FORBIDDEN');
+   return {fileId:file.id,name:file.name};
+  });
+  const complaint={id:id(),...target,severity,summary,remarks,documents,status:'OPEN',at:now,by:user.name};
+  state.complaints=state.complaints||[];
+  state.complaints.push(complaint);
+  if(complaint.itemId){
+   dEvent(state,ctx,'item',complaint.itemId,'COMPLAINT_RECORDED','After-sales complaint recorded against ERP Item Code and rolled up to Base Item Code.',null,complaint);
+  }else{
+   dEvent(state,ctx,complaint.baseId?'base':'complaint',complaint.baseId??complaint.id,'COMPLAINT_RECORDED',
+    complaint.baseId?'After-sales complaint recorded against the master product.':'After-sales complaint recorded against the forecast model.',null,complaint);
+  }
+  result={id:complaint.id};
  }else if(type==='SAVE_PAYMENT_TERMS'){
   ensure(canApprove(user),'Purchase Manager or Admin access is required.','FORBIDDEN');
   ensure(['SUPPLIER','LOGISTICS'].includes(p.kind),'Choose the payment terms vendor type.');

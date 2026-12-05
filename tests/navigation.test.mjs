@@ -195,6 +195,18 @@ test('forecast and technical product routes share the standalone LAE PLM module 
  }
 });
 
+test('PLM pages link to their parent even when the top breadcrumb is hidden',()=>{
+ const ui={view:'lae-plm'},fixture=host(ui);
+ const context=fixture.context;
+ const nav=createNavigation({...fixture,context:()=>({...context(),plmImprovementsDemo:true})});
+ for(const [view,parent] of [['lae-plm','division/lae'],['plm-improvements','lae-plm'],['plm','lae-plm'],['product','plm']]){
+  ui.view=view;
+  assert.ok(nav.plmParentLink().includes('href="#/'+parent+'"'),view);
+ }
+ ui.view='orders';assert.equal(nav.plmParentLink(),'');
+ ui.view='plm';assert.equal(createNavigation(host(ui,{role:'VIEWER',scopes:['LAE_DOMESTIC']})).plmParentLink(),'');
+});
+
 test('purchase orders retains its scoped operations, supplier tools, and detail navigation',()=>{
  const ui={view:'order-management'},nav=createNavigation(host(ui));
  assert.deepEqual(cardDestinations(nav.orderHub()),['#/overview','#/scm','#/domestic/models']);

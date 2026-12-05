@@ -52,16 +52,19 @@ with sync_playwright() as p:
         pg.screenshot(path=str(OUT/'base_first_po.png'),full_page=True)
     check('PO starts from Base Item and expands positive brand quantities into ERP Item Code lines',base_first_po)
     def complaints():
-        nav('plm'); pg.get_by_role('button',name='Complaints',exact=True).click(); pg.wait_for_timeout(100)
-        pg.get_by_role('button',name='Add complaint',exact=True).click()
+        pg.evaluate("location.hash = '#/plm-complaints'")
+        pg.get_by_role('button',name='Log complaint',exact=True).click()
+        pg.locator('[name=complaintProduct]').select_option('base:base-bs20')
+        pg.locator('[name=complaintScope]').select_option('SKU')
         pg.locator('[name=itemId]').select_option('erp-gj-bs20')
         pg.locator('[name=severity]').select_option('MAJOR')
         pg.locator('[name=summary]').fill('Browser test complaint')
         pg.locator('[name=remarks]').fill('Recorded against GJ ERP code; should roll up to BS20.')
         pg.get_by_role('button',name='Save complaint',exact=True).click()
         pg.wait_for_function("document.querySelector('#modal-root').children.length === 0")
-        text=pg.locator('main').inner_text()
-        assert 'BS20' in text and '1' in text and 'major' in text.lower()
+        row=pg.get_by_role('row').filter(has_text='Browser test complaint')
+        cells=row.get_by_role('cell').all_inner_texts()
+        assert cells[0].splitlines()[0]=='BS20' and cells[1]=='GJ-BS20' and cells[2]=='MAJOR'
         pg.screenshot(path=str(OUT/'complaint_rollup.png'),full_page=True)
     check('ERP-item complaint rolls up to Base Item Code in PLM',complaints)
     def freight():

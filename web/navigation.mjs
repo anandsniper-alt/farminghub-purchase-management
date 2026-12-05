@@ -71,7 +71,7 @@ export function createNavigation(host){
  function area(){
   const {view}=ctx().ui;
   if(!canAccessView(view))return 'home';
-  if(['lae-plm','plm','product'].includes(view))return 'plm';
+  if(['lae-plm','plm','product','plm-improvements','plm-complaints'].includes(view))return 'plm';
   if(scmPages.some(([id])=>id===view))return 'scm';
   if(['payments','payment-planner'].includes(view))return 'import-payments';
   if(view==='tasks')return 'order-follow-up';
@@ -114,7 +114,7 @@ export function createNavigation(host){
   if(section==='scm')inside=laeBack+'<div class="nav-section-title">SCM</div>'+scmPages.map(([to,label,ic])=>nav(to,label,ic,ui.view===to)).join('');
   if(section==='import-payments')inside=laeBack+'<div class="nav-section-title">Import Payments</div>'+paymentPages.map(([to,label,ic])=>nav(to,label,ic,ui.view===to)).join('');
   if(section==='order-follow-up')inside=laeBack+'<div class="nav-section-title">Order Follow-up</div>'+nav('tasks','Follow-up worklist','clock',ui.view==='tasks');
-  if(section==='plm')inside=laeBack+'<div class="nav-section-title">PLM</div>'+nav('lae-plm','Forecast models','grid',ui.view==='lae-plm')+nav('plm','Technical products','box',activeView()==='plm');
+  if(section==='plm')inside=laeBack+'<div class="nav-section-title">PLM</div>'+(ctx().plmImprovementsDemo?nav('plm-improvements','Task Manager','clock',ui.view==='plm-improvements'):'')+nav('lae-plm','Forecast models','grid',ui.view==='lae-plm')+nav('plm','Technical products','box',activeView()==='plm')+nav('plm-complaints','Product complaints','alert',ui.view==='plm-complaints');
   if(section==='purchase-analytics')inside=laeBack+nav('purchase-analytics','Purchase Analytics','grid',ui.view==='purchase-analytics')+purchaseReports.map(([to,label,ic])=>nav(to,label,ic,ui.view===to)).join('');
   if(ui.view==='implements')inside=nav('division/implements','Implements Division','arrow')+'<div class="nav-section-title">Implements purchase</div>'+(host.implementsSections||[]).map(([to,label,ic])=>nav('implements/'+to,label,ic,ui.orderId===to)).join('');
   if(section==='domestic'){
@@ -173,17 +173,26 @@ export function createNavigation(host){
   if(view==='order-management')return ctx().ui.orderId==='implements'?implementsAllowed():ctx().ui.orderId==='lae-import'?laeImportAllowed():ctx().ui.orderId==='lae-domestic'?laeDomesticAllowed():laeAllowed();
   if(view==='lae-sales-analytics')return laeAllowed();
   if(view==='domestic')return laeDomesticAllowed();
-  if(view==='lae-plm')return laeImportAllowed();
+  if(view==='lae-plm'||view==='plm-complaints')return laeImportAllowed();
+  if(view==='plm-improvements')return Boolean(ctx().plmImprovementsDemo&&laeImportAllowed());
   if(view==='price-workings')return utilityAllowed();
   if(scmPages.some(([id])=>id===view))return laeImportAllowed();
   if(view==='purchase-analytics'||purchaseReports.some(([id])=>id===view))return laeImportAllowed();
   if(view==='vms'||['order','product','payment-planner','payments','tasks',...work.map(([id])=>id),...masters.map(([id])=>id)].includes(view))return laeImportAllowed();
   return true;
  }
+ function plmParentLink(){
+  if(area()!=='plm')return '';
+  const {view}=ctx().ui;
+  let parent='lae-plm',label='PLM';
+  if(view==='lae-plm'){parent='division/lae';label='LAE Division';}
+  if(view==='product'){parent='plm';label='Technical products';}
+  return '<nav aria-label="PLM navigation"><a class="button small ghost" href="#/'+parent+'"><span aria-hidden="true">←</span> Back to '+label+'</a></nav>';
+ }
  function paymentSections(){
   if(!['payments','payment-planner'].includes(ctx().ui.view)||!laeImportAllowed())return '';
   return '<nav class="tabs" aria-label="Import Payments sections">'+[['payments','Payment reconciliation'],['payment-planner','Payment planner']].map(([to,label])=>'<button type="button" class="tab '+(ctx().ui.view===to?'active':'')+'" data-action="nav" data-to="'+to+'"'+(ctx().ui.view===to?' aria-current="page"':'')+'>'+label+'</button>').join('')+'</nav>';
  }
  const showImportTools=()=>area()==='orders'&&!['order-management','implements'].includes(ctx().ui.view);
- return {sidebar,home,divisionHub,orderHub,purchaseAnalyticsHub,breadcrumb,area,canAccessView,paymentSections,showImportTools};
+ return {sidebar,home,divisionHub,orderHub,purchaseAnalyticsHub,breadcrumb,area,canAccessView,paymentSections,plmParentLink,showImportTools};
 }
