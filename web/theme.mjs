@@ -1,7 +1,7 @@
 export function mountTheme(){
 // Minimal is the product standard. App supplies the current login's saved preference.
 const body=document.body,reduced=matchMedia('(prefers-reduced-motion: reduce)');
-let guides=body.dataset.previewGuides==='on',lastView='',lastMain=null,lastModal=null,scheduled=false;
+let guides=body.dataset.previewGuides==='on',lastMain=null,lastModal=null,scheduled=false;
 const activeMotion=new Map(),motion=window.gsap;
 // HIG R009-R013, R100-R118: shared web semantics and recoverable dialogs.
 let dialogOpen=false,dialogDirty=false,dialogSnapshot='',returnFocus=null,allowDiscard=false;
@@ -57,13 +57,13 @@ function access(main,modal){
 }
 document.addEventListener('development-request-dialog-open',e=>animate(e.target,'modal'));
 function stopMotion(){for(const context of activeMotion.values())context.revert();activeMotion.clear();}
-function animate(el,kind='page'){
+function animate(el,kind){
  // GSAP is locally bundled. A missing asset must never block the application.
  if(!el||reduced.matches||!motion)return;
  activeMotion.get(el)?.revert();
  const context=motion.context(()=>motion.fromTo(el,
-  {opacity:kind==='modal'?0:.15,y:kind==='reveal'?6:12,scale:kind==='modal'?.985:1},
-  {opacity:1,y:0,scale:1,duration:kind==='page'?.28:kind==='modal'?.24:.22,ease:'power2.out',
+  {opacity:kind==='modal'?.92:1,y:4,scale:kind==='modal'?.995:1},
+  {opacity:1,y:0,scale:1,duration:.16,ease:'power2.out',
    onComplete:()=>{if(activeMotion.get(el)===context){activeMotion.delete(el);context.revert();}}}
  ));
  activeMotion.set(el,context);
@@ -73,7 +73,7 @@ function applyGuides(){guides=body.dataset.previewGuides==='on';body.dataset.pre
 function enhance(){scheduled=false;for(const [el,context] of activeMotion)if(!el.isConnected){context.revert();activeMotion.delete(el);}const main=document.querySelector('main.content'),modal=document.querySelector('#modal-root .modal');access(main!==lastMain?main:null,modal);if(main&&main!==lastMain){lastMain=main;headings();const track=main.querySelector('.progress-track');if(track&&!track.closest('.preview-workflow')){const wrapper=document.createElement('details');wrapper.className='preview-workflow';const summary=document.createElement('summary');summary.textContent='View all workflow stages';track.before(wrapper);wrapper.append(summary,track);wrapper.open=true;}
  for(const note of main.querySelectorAll('.note-box.blue'))if(note.textContent.length>160&&!note.closest('.preview-guidance')&&!note.querySelector('button,input,a')){const wrapper=document.createElement('details');wrapper.className='preview-guidance';const summary=document.createElement('summary');summary.textContent='Guidance';note.before(wrapper);wrapper.append(summary,note);wrapper.open=guides;}
  for(const title of main.querySelectorAll('.panel-head h2'))if(title.textContent==='Quick actions'&&!title.closest('.preview-actions')){const panel=title.closest('.panel'),wrapper=document.createElement('details'),summary=document.createElement('summary');wrapper.className='preview-actions';summary.textContent='More actions';panel.before(wrapper);wrapper.append(summary,panel);wrapper.open=false;}
- const key=location.hash+'|'+[...main.querySelectorAll('.tab.active,.tabs .active')].map(e=>e.dataset.value).join('|');if(key!==lastView){lastView=key;animate(main);}}
+ }
  if(modal&&modal!==lastModal){lastModal=modal;animate(modal,'modal');}else if(!modal)lastModal=null;
 }
 window.addEventListener('fh-personal-preferences',applyGuides);

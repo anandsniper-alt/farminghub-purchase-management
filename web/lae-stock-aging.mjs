@@ -4,12 +4,25 @@ import {LAE_AGING_ALLOCATION_QUERY_KEYS,LAE_AGING_DIVISIONS,LAE_AGING_STOCK_GROU
 export function createLaeStockAgingUI(host){
  const {context,api,esc,field,button,head,note,render,navigate,showDialog,renderModal=render}=host;
  let cache=null,cacheKey='',loadingKey='',error='',sequence=0,focus='',focusQuery='',detail=null,detailError='',detailLoading=false,detailSequence=0,detailQuery=null,moreFiltersOpen=null,companionOpen=false,companionLinksOpen=false;
+ let disclosureOverride;
  const qty=v=>Number(v||0).toLocaleString('en-IN',{maximumFractionDigits:4});
  const money=v=>v==null?'Pending':Number(v).toLocaleString('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2});
  const query=()=>Object.fromEntries([...new URLSearchParams((location.hash||'').split('?')[1]||'')].filter(([k])=>LAE_AGING_ALLOCATION_QUERY_KEYS.includes(k)));
  const qs=q=>{const p=new URLSearchParams();for(const k of LAE_AGING_ALLOCATION_QUERY_KEYS)if(q[k]!=null&&q[k]!=='')p.set(k,q[k]);return p.toString();};
  const key=()=>JSON.stringify([context().user?.id,context().user?.role,context().user?.scopes])+'|'+qs(query());
- const go=(q,target='',resetMore=false)=>{if(typeof document!=='undefined'){companionOpen=document.querySelector('.aging-companions')?.open??companionOpen;companionLinksOpen=document.querySelector('.aging-companion-links')?.open??companionLinksOpen;}const disclosure=typeof document!=='undefined'?document.querySelector('.aging-more-filters'):null;if(resetMore)moreFiltersOpen=null;else if(disclosure)moreFiltersOpen=disclosure.open;focus=target;focusQuery=qs(q);detail=null;detailSequence++;navigate('stock-aging'+(qs(q)?'?'+qs(q):''));};
+ function rememberDisclosures(queryString){
+  if(typeof document==='undefined')return;
+  if(queryString!==undefined&&document.querySelector('#stock-aging-filter')?.dataset?.agingQuery!==queryString)return;
+  moreFiltersOpen=document.querySelector('.aging-more-filters')?.open??moreFiltersOpen;
+  companionOpen=document.querySelector('.aging-companions')?.open??companionOpen;
+  companionLinksOpen=document.querySelector('.aging-companion-links')?.open??companionLinksOpen;
+ }
+ function go(q,target='',discloseFilters){
+  rememberDisclosures();
+  disclosureOverride=discloseFilters;
+  focus=target;focusQuery=qs(q);detail=null;detailSequence++;
+  navigate('stock-aging'+(focusQuery?'?'+focusQuery:''));
+ }
  const getReport=q=>context().sandbox?Promise.resolve(globalThis.FH_LAE_AGING_SNAPSHOT?queryLaeAgingAllocation(globalThis.FH_LAE_AGING_SNAPSHOT,q):{snapshot:null,facets:{},summary:[],groups:[]}):api('/lae-stock-aging?'+qs(q));
  const divisions=()=>LAE_AGING_STOCK_GROUPS.map(id=>({id,label:({TNWL:'TNWL',HYD:'Hyderabad / AP',NORTH:'North / Karnal',FH:'Farming Hub',UNALLOTTED:'Unallotted'})[id]||id}));
  const divLabel=id=>divisions().find(d=>d.id===id)?.label||id||'';
@@ -26,18 +39,32 @@ export function createLaeStockAgingUI(host){
  }
  function filters(q){
   const allocated=q.view==='allocated',selected=!allocated?LAE_AGING_STOCK_GROUPS:q.divisions==='none'?[]:q.divisions?q.divisions.split(','):LAE_AGING_DIVISIONS,display=q.display||'both';
-  const select=(name,label,options)=>field(name,label,q[name]||'','select',{options:[{value:'',label:'All '+label.toLowerCase()},...options.map(value=>({value,label:value}))]});
+  const select=(name,label,options,allLabel)=>field(name,label,q[name]||'','select',{options:[{value:'',label:allLabel},...options.map(value=>({value,label:value}))]});
   const power=/power.*weed|weed/i.test(q.productGroup||''),chaff=/chaff/i.test(q.productGroup||''),brush=/brush.*cutter/i.test(q.productGroup||'');
-  const productFilters=(power||brush?select('engine','Engine type',cache?.facets?.engines||[])+select('grade','Grade',cache?.facets?.grades||[]):'')+(chaff?select('blades','Blade count',cache?.facets?.blades||[]):'')+select('vendor','Planned vendor',cache?.facets?.vendors||[]);
-  return '<section class="panel aging-controls"><div class="panel-body"><form id="stock-aging-filter"><fieldset class="aging-divisions"><legend>Stock by division · select one or more</legend>'+
-   divisions().map(d=>'<label><input type="checkbox" name="division" value="'+esc(d.id)+'" '+(selected.includes(d.id)?'checked':'')+'>'+esc(d.id==='UNALLOTTED'?d.label:d.id)+'</label>').join('')+'<span class="aging-division-actions" role="group" aria-label="Stock group selection"><button type="button" class="button ghost" data-action="stock-aging-all">Select all</button><button type="button" class="button ghost" data-action="stock-aging-none">Unselect all</button></span></fieldset>'+
-   '<p class="aging-scope-help">Select all to include the four divisions and Unallotted stock. Unselect all clears the report. Selecting groups does not reassign stock.</p>'+(selected.includes('UNALLOTTED')?'<button type="button" class="button ghost" data-action="stock-aging-unallotted-items">View unallotted items</button>':'')+'<div class="aging-main-filters">'+field('q','Search item code or name',q.q||'','search')+select('productGroup','Product category',cache?.facets?.productGroups||[])+
-   field('basis','Value basis',q.basis||'revised','select',{options:[{value:'revised',label:'Revised landing cost'},{value:'original',label:'Original landing cost'}]})+
-   '<div class="aging-filter-actions"><button class="button primary" type="submit">Search</button>'+button('Reset','stock-aging-reset',{},'ghost')+'</div></div>'+
-   '<div class="aging-product-filters">'+productFilters+'</div><p class="aging-scope-help">Product details and planned vendor follow the forecast reference; planned vendor is not necessarily the historical purchase supplier.</p>'+
-   '<div class="aging-display-options">'+field('display','Show in table',display,'select',{options:[{value:'both',label:'Value + quantity'},{value:'quantity',label:'Quantity only'},{value:'value',label:'Value only'}]})+
-   (display==='both'?field('sortMetric','Sort numbers by',q.sortMetric||'value','select',{options:[{value:'value',label:'Value'},{value:'quantity',label:'Quantity'}]}):'')+'<p class="aging-scope-help">Select a column heading to sort high to low; select it again to reverse.</p></div>'+
-   '<details class="aging-more-filters" '+((moreFiltersOpen??Boolean(q.unit||(q.asOf&&q.asOf!==cache?.snapshot?.stockDate)))?'open':'')+'><summary>More filters</summary><div class="aging-extra-fields">'+select('unit','Unit',cache?.facets?.units||[])+field('asOf','Age as of',q.asOf||cache?.snapshot?.stockDate||'','date',{attrs:cache?.snapshot?.stockDate?'min="'+esc(cache.snapshot.stockDate)+'"':''})+'</div><p class="aging-scope-help">Changing the age date does not refresh the closing stock or its costs.</p></details></form></div></section>';
+  const productFilters=(power||brush?select('engine','Engine type',cache?.facets?.engines||[],'All engine types')+select('grade','Grade',cache?.facets?.grades||[],'All grades'):'')+
+   (chaff?select('blades','Blade count',cache?.facets?.blades||[],'All blade counts'):'')+select('vendor','Planned vendor',cache?.facets?.vendors||[],'All vendors');
+  const advancedCount=['engine','grade','blades','vendor','unit'].filter(k=>q[k]).length+Number(Boolean(q.asOf&&q.asOf!==cache?.snapshot?.stockDate));
+  const stocks=divisions().map(d=>'<label><input type="checkbox" name="division" value="'+esc(d.id)+'" '+(selected.includes(d.id)?'checked':'')+'>'+esc(d.id==='UNALLOTTED'?d.label:d.id)+'</label>').join('');
+  const displayOptions=[{value:'both',label:'Value + qty'},{value:'quantity',label:'Quantity'},{value:'value',label:'Value'}];
+  const valueBases=[{value:'revised',label:'Revised'},{value:'original',label:'Original'}];
+  const sortOptions=[{value:'value',label:'Value'},{value:'quantity',label:'Quantity'}];
+  const extraFields=productFilters+select('unit','Unit',cache?.facets?.units||[],'All units')+
+   field('asOf','Age as of',q.asOf||cache?.snapshot?.stockDate||'','date',{attrs:cache?.snapshot?.stockDate?'min="'+esc(cache.snapshot.stockDate)+'"':''});
+  return '<section class="panel aging-controls"><div class="panel-body"><form id="stock-aging-filter" data-aging-query="'+esc(qs(q))+'">'+
+   '<fieldset class="aging-divisions" aria-describedby="aging-division-help"><legend>Stock by division · select one or more</legend>'+
+   '<div class="aging-division-choices">'+stocks+'</div><div class="aging-division-actions" role="group" aria-label="Stock group selection">'+
+   '<button type="button" class="button ghost" data-action="stock-aging-all">Select all</button><button type="button" class="button ghost" data-action="stock-aging-none">Unselect all</button></div>'+
+   '<p id="aging-division-help" class="aging-scope-help">These selections filter the existing stock allocation.</p></fieldset>'+
+   '<div class="aging-main-filters"><div class="aging-search-field">'+field('q','Search item code or name',q.q||'','search')+
+   '<button class="button primary" type="submit">Search</button></div>'+select('productGroup','Product category',cache?.facets?.productGroups||[],'All categories')+
+   field('display','Show in table',display,'select',{options:displayOptions})+field('basis','Landed cost basis',q.basis||'revised','select',{options:valueBases})+
+   (display==='both'?field('sortMetric','Sort numbers by',q.sortMetric||'value','select',{options:sortOptions}):'')+'</div>'+
+   '<div class="aging-filter-tools"><details class="aging-more-filters" '+((moreFiltersOpen??Boolean(advancedCount))?'open':'')+
+   '><summary>More filters'+(advancedCount?' · '+advancedCount+' active':'')+'</summary><div class="aging-extra-fields">'+extraFields+'</div>'+
+   '<p class="aging-scope-help">The forecast supplies product details and planned vendors. The age date changes the age bands for this closing stock snapshot.</p></details>'+
+   '<div class="aging-filter-actions">'+button('Reset','stock-aging-reset',{},'ghost')+
+   (selected.includes('UNALLOTTED')?'<button type="button" class="button ghost" data-action="stock-aging-unallotted-items" aria-label="View unallotted items">Unallotted items</button>':'')+
+   '</div></div></form></div></section>';
  }
  function measure(c,unit){
   const mode=cache?.filters?.display||'both';
@@ -58,16 +85,24 @@ export function createLaeStockAgingUI(host){
  }
  function page(){
   try{assertLaeStockAccess(context().user);}catch(e){return head('LAE Division','LAE Stock Aging','')+note(esc(e.message),'warn');}
-  const q=query(),pending=cacheKey!==key();if(pending&&loadingKey!==key())queueMicrotask(()=>load());
+  const q=query(),queryString=qs(q),pending=cacheKey!==key();if(pending&&loadingKey!==key())queueMicrotask(()=>load());
+  rememberDisclosures(queryString);
+  if(disclosureOverride!==undefined){moreFiltersOpen=disclosureOverride;disclosureOverride=undefined;}
   let html=head('LAE Division','LAE Stock Aging','Forecast items by age, product category and planned division.',button('Refresh','stock-aging-refresh',{},'ghost'))+'<div class="landing-page aging-page">'+filters(q);
   if(pending)return html+'<p role="status">Loading stock aging…</p></div>';
-  if(focus&&focusQuery===qs(q)){const target=focus,expected=key();requestAnimationFrame(()=>{if(expected===key()&&context().ui.view==='stock-aging')document.querySelector(target)?.focus({preventScroll:true});});}
+  if(focus&&focusQuery===queryString){
+   const target=focus,expected=key();
+   requestAnimationFrame(()=>{
+    if(expected!==key()||context().ui.view!=='stock-aging'||focus!==target||document.activeElement!==document.body)return;
+    document.querySelector(target)?.focus({preventScroll:true});
+   });
+  }
   if(error)return html+note(esc(error),'warn')+button('Try again','stock-aging-refresh',{},'primary')+'</div>';
   if(!cache?.snapshot)return html+note('No approved forecast and stock snapshot is available. Review mode contains no private stock unless a separate demo snapshot is supplied.')+'</div>';
   const allocated=cache.filters.view==='allocated',engineCategory=/^power\s*weeder$|^brush\s*cutter$/i.test(q.productGroup||''),groupAttribute=engineCategory?(q.engine?'grade':'engine'):cache.groups.find(g=>g.groupAttribute)?.groupAttribute,groupTitle=groupAttribute==='engine'?'Engine type':groupAttribute==='grade'?'Grade':groupAttribute==='blades'?'Blade count':'';
   html+='<div class="aging-report-context"><strong>'+esc(scopeLabel())+'</strong><span>'+esc(cache.filters.basis==='original'?'Original landing cost':'Revised landing cost')+' · INR before GST</span><span>Stock: '+esc(dateLabel(cache.snapshot.stockDate))+' · Age as of: '+esc(dateLabel(cache.filters.asOf))+' · Costs through: '+esc(dateLabel(cache.snapshot.costDate))+'</span>';
   if(cache.snapshot.metadata?.planPeriod)html+='<span class="aging-forecast-period">Forecast: '+esc(cache.snapshot.metadata.planPeriod)+'</span>';
-  if(context().sandbox)html+='<span class="aging-demo-label">LOCAL DEMO · Copied stock and forecast; changes stay here.</span>';
+  if(context().sandbox)html+='<span class="aging-demo-label">Demo stock and forecast</span>';
   html+='</div>';
   html+=cache.summary.map(s=>'<section class="aging-summary-grid" aria-label="Stock summary in '+esc(s.unit)+'"><div class="panel aging-metric"><span>Stock in this view</span><strong>'+qty(s.quantity)+' '+esc(s.unit)+'</strong></div><div class="panel aging-metric"><span>Known stock value</span><strong>'+valueLabel(s)+'</strong><small>Excludes missing costs</small></div><div class="panel aging-metric"><span>Cost pending</span><strong>'+qty(s.pendingPositiveQty??s.pendingQty)+' '+esc(s.unit)+'</strong><small>Positive stock needing a cost</small></div><div class="panel aging-metric"><span>Age unknown</span><strong>'+qty(s.buckets.unknown?.quantity||0)+' '+esc(s.unit)+'</strong><small>Shown in its own column</small></div></section>').join('');
   html+='<section class="panel aging-report"><div class="panel-head"><div><h2>'+(groupTitle?esc(q.productGroup)+(groupAttribute==='grade'?' · '+esc(q.engine):'')+' · '+groupTitle.toLowerCase():allocated?'Aging by division and category':'Aging by product category')+'</h2><p>Click an engine to see grades. Click a grade, blade group or age-band amount for items and barcodes.</p>'+(q.productGroup?'<button class="button ghost" data-action="stock-aging-category" data-group="">All product categories</button>':'')+(engineCategory&&q.engine?'<button class="button ghost" data-action="stock-aging-engine" data-group="'+esc(q.productGroup)+'" data-group-value="">All engines</button>':'')+'</div><span class="aging-table-hint">Scroll sideways for all age bands →</span></div><div class="table-wrap aging-table-region" role="region" aria-label="LAE stock aging values" tabindex="0"><table class="stock-aging-table"><thead><tr>'+sortHeader('category',(groupTitle||'Product category')+(allocated?' / division':''),false)+sortHeader('total',cache.filters.display==='quantity'?'Total quantity':cache.filters.display==='value'?'Total known value':'Total value / quantity')+(cache.filters.display==='quantity'?sortHeader('totalValue','Total known value',true,'value'):'')+cache.buckets.map(b=>sortHeader(b.id,b.label)).join('')+'</tr></thead><tbody>'+cache.groups.map(g=>'<tr><th scope="row" class="aging-row-label">'+groupLabel(g)+(allocated?'<span>'+esc(divLabel(g.division))+'</span>':'')+'<small>'+esc(g.unit)+'</small></th><td class="landing-number aging-row-total">'+measure(g,g.unit)+'</td>'+(cache.filters.display==='quantity'?'<td class="landing-number aging-row-value"><strong>'+valueLabel(g)+'</strong></td>':'')+cache.buckets.map(b=>cell(g.buckets[b.id],g,b)).join('')+'</tr>').join('')+(!cache.groups.length?'<tr><td colspan="'+(cache.buckets.length+(cache.filters.display==='quantity'?3:2))+'">No stock matches this selection.</td></tr>':'')+'</tbody><tfoot>'+cache.summary.map(g=>'<tr><th scope="row">Filtered total · '+esc(g.unit)+'</th><td class="landing-number">'+measure(g,g.unit)+'</td>'+(cache.filters.display==='quantity'?'<td class="landing-number aging-row-value"><strong>'+valueLabel(g)+'</strong></td>':'')+cache.buckets.map(b=>'<td class="landing-number">'+measure(g.buckets[b.id],g.unit)+'</td>').join('')+'</tr>').join('')+'</tfoot></table></div></section>';
@@ -123,12 +158,12 @@ export function createLaeStockAgingUI(host){
  }
  async function action(name,data={}){if(!name.startsWith('stock-aging-'))return false;assertLaeStockAccess(context().user);
   if(name==='stock-aging-refresh'){focus='';await load(true);}
-  if(name==='stock-aging-reset')go({},'#stock-aging-filter [name=q]',true);
+  if(name==='stock-aging-reset')go({},'#stock-aging-filter [name=q]',null);
   if(name==='stock-aging-view')go({...query(),view:data.view},'[data-action="stock-aging-view"][data-view="'+data.view+'"]');
   if(name==='stock-aging-companion-page')go({...query(),companionPage:String(data.page)},'.aging-companions>summary');
   if(name==='stock-aging-sort'){const q=query(),same=(q.sort||'total')===data.sort;go({...q,sort:data.sort,direction:same&&(q.direction||'desc')==='desc'?'asc':'desc'},'[data-action="stock-aging-sort"][data-sort="'+data.sort+'"]');}
   if(name==='stock-aging-category')go({...query(),productGroup:data.group||'',engine:'',grade:'',blades:'',vendor:'',page:'1',itemPage:'1'},'#stock-aging-filter [name="productGroup"]');
-  if(name==='stock-aging-engine')go({...query(),productGroup:data.group||query().productGroup,engine:data.groupValue||'',grade:'',bucket:'',...(data.unit?{unit:data.unit}:{}),...(data.division?{divisions:data.division}:{}),page:'1',itemPage:'1'},'#stock-aging-filter [name="engine"]');
+  if(name==='stock-aging-engine')go({...query(),productGroup:data.group||query().productGroup,engine:data.groupValue||'',grade:'',bucket:'',...(data.unit?{unit:data.unit}:{}),...(data.division?{divisions:data.division}:{}),page:'1',itemPage:'1'},'#stock-aging-filter [name="engine"]',true);
   if(name==='stock-aging-all')go({...query(),view:'overall',divisions:'',page:'1',itemPage:'1'},'[data-action="stock-aging-all"]');
   if(name==='stock-aging-none')go({...query(),view:'allocated',divisions:'none',page:'1',itemPage:'1'},'[data-action="stock-aging-none"]');
   if(name==='stock-aging-unallotted-items'&&cache&&cacheKey===key())await loadDetail({...query(),view:'allocated',divisions:'UNALLOTTED',bucket:'',page:'1',itemPage:'1',pageSize:'50'});

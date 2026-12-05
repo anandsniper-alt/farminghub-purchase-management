@@ -52,14 +52,14 @@ export function createNavigation(host){
  const {icon,esc,head,button}=host,ctx=host.context;
  const divisions=[['lae-import','LAE Import Order Management','overview','LAE_IMPORT'],['lae-domestic','LAE Domestic','domestic/models','LAE_DOMESTIC']];
  const laeModules=[
-  ['orders','LAE Purchase Order Module','orders','Purchase orders, production, QC and the order timeline.','LAE_IMPORT'],
-  ['payments','Import Payments','money','PI verification, payment capture, reconciliation and payment planning.','LAE_IMPORT'],
-  ['tasks','Order Follow-up','clock','Supplier follow-ups, owners, due dates and outcomes.','LAE_IMPORT'],
-  ['scm','SCM','ship','Commercial invoices, container loading, RO tracking and arrival costing.','LAE_IMPORT'],
-  ['lae-plm','PLM','box','Forecast model register and product specifications.','LAE_IMPORT'],
-  ['domestic/models','Domestic','box','Milking machine BOMs, suppliers, price lists and purchase orders.','LAE_DOMESTIC'],
-  ['purchase-analytics','Purchase Analytics','money','Stock aging, current stock costs, landing prices and RO costings.','LAE_IMPORT'],
-  ['lae-sales-analytics','Sales Analytics','grid','Sales performance, stock coverage and purchase requirements.'],
+  ['orders','LAE Purchase Order Module','orders','Purchase orders, production, QC and the order timeline.','LAE_IMPORT','operations'],
+  ['payments','Import Payments','money','Verify PIs, record payments and reconcile bank references.','LAE_IMPORT','operations'],
+  ['tasks','Order Follow-up','clock','Track supplier follow-ups, owners and due dates.','LAE_IMPORT','operations'],
+  ['scm','SCM','ship','Commercial invoices, loading, RO tracking and arrival costing.','LAE_IMPORT','operations'],
+  ['lae-plm','PLM','box','Forecast models, specifications, tasks and product complaints.','LAE_IMPORT','products'],
+  ['domestic/models','Domestic','box','Milking machine BOMs, suppliers, price lists and purchase orders.','LAE_DOMESTIC','products'],
+  ['purchase-analytics','Purchase Analytics','money','Stock aging, current stock costs, landing prices and RO costings.','LAE_IMPORT','analytics'],
+  ['lae-sales-analytics','Sales Analytics','grid','Sales performance, stock coverage and purchase requirements.',null,'analytics'],
  ];
  const work=[['overview','Overview','grid'],['orders','Order pipeline','orders'],['flow-map','Purchase flow map','grid'],['documents','QC & documents','file']];
  const paymentPages=[['payments','Payment reconciliation','money'],['payment-planner','Payment planner','calendar']];
@@ -131,17 +131,55 @@ export function createNavigation(host){
   const sectionLabel={vms:'VMS sections',scm:'SCM sections',plm:'PLM sections',orders:'Orders sections','import-payments':'Import Payments sections','order-follow-up':'Order Follow-up sections',domestic:'Domestic sections','purchase-analytics':'Purchase Analytics sections',analytics:'Sales Analytics sections'};
   return '<aside id="purchase-navigation" class="sidebar module-sidebar" inert aria-hidden="true"><button type="button" class="brand brand-logo-block brand-home" data-action="nav" data-to="home" aria-label="Farming Hub home"><div class="brand-logo-shell"><img class="brand-logo" src="'+host.logo+'" alt="Farming Hub"></div></button><nav class="module-navigation" aria-label="'+(ui.view==='implements'?'Implements sections':sectionLabel[section]||'Workspace')+'">'+inside+'</nav><div class="sidebar-bottom">'+nav('settings','Users & settings','settings',ui.view==='settings')+nav('versions','Version & edit log','history',ui.view==='versions')+'<div class="module-switcher"><label for="module-select">Modules</label><select id="module-select"><option value="" selected disabled>Select module...</option>'+options+'</select></div></div></aside>';
  }
- const card=(title,description,to,ic,pending=false)=>'<a class="module-card '+(pending?'pending':'')+'" href="'+(to==='lae-sales-analytics'&&ctx().sandbox?'#/'+to:['lae-sales-analytics','price-workings','bom-management','production-stock','monthly-planning','implements-purchase'].includes(to)?moduleDestination(to):'#/'+to)+'"><span class="module-card-icon">'+icon(ic,24)+'</span><span class="module-card-copy"><h2>'+esc(title)+'</h2><p>'+esc(description)+'</p><span class="module-card-state">'+(pending?'Pending development':'Open '+(to.startsWith('division/')?'division':'module')+' '+icon('arrow',14))+'</span></span></a>';
- function home(){return head('Farming Hub','Your workspace','Choose a division or workspace.')+'<div class="module-cards division-cards">'+(laeAllowed()?card('LAE Division',visibleLaeModules().map(([,label])=>label).join(' · '),'division/lae','orders'):'')+(showImplementsDivision()?card('Implements Division',[purchaseAllowed()?'Rotavator purchasing':'',bomAllowed()?'BOM & Syntax':'',productionAllowed()?'Production & Stock':'',planningAllowed()?'Monthly plan entry':''].filter(Boolean).join(', ')+'.','division/implements','box'):'')+(utilityAllowed()?card('Price list workings','Utility price · supplier, item, batch and barcode cost review.','price-workings','money'):'')+'</div>';}
+ function card(title,description,to,ic,{pending=false,hub=false}={}){
+  const external=['lae-sales-analytics','price-workings','bom-management','production-stock','monthly-planning','implements-purchase'].includes(to);
+  const href=external&&!(to==='lae-sales-analytics'&&ctx().sandbox)?moduleDestination(to):'#/'+to;
+  const state=hub?'':'<span class="module-card-state">'+(pending?'Pending development':'Open '+(to.startsWith('division/')?'division':'module')+' '+icon('arrow',14))+'</span>';
+  const id='hub-module-'+to.replaceAll('/','-');
+  const label=hub?' aria-label="'+esc(title)+'" aria-describedby="'+id+'-description"':'';
+  return '<a class="module-card '+(pending?'pending':'')+'" href="'+href+'"'+label+'><span class="module-card-icon">'+icon(ic,24)+'</span>'+
+   '<div class="module-card-copy"><h2>'+esc(title)+'</h2>'+
+   '<p'+(hub?' id="'+id+'-description"':'')+'>'+esc(description)+'</p>'+state+'</div>'+
+   (hub?'<span class="hub-card-arrow" aria-hidden="true">'+icon('arrow',18)+'</span>':'')+'</a>';
+ }
+ const hubCard=([to,title,ic,description])=>card(title,description,to,ic,{hub:true});
+ function hubGroup(id,label,entries){
+  if(entries.length===0)return '';
+  return '<section class="hub-section" aria-labelledby="hub-'+id+'"><p id="hub-'+id+'" class="hub-section-title">'+esc(label)+'</p>'+
+   '<div class="module-cards">'+entries.map(hubCard).join('')+'</div></section>';
+ }
+ function home(){
+  const entries=[];
+  if(laeAllowed())entries.push(['division/lae','LAE Division','orders',laeImportAllowed()?'Purchase orders, shipments, products and reporting.':'Domestic purchasing and sales analytics.']);
+  if(showImplementsDivision()){
+   const destinations=[
+    [purchaseAllowed(),'Rotavator purchasing'],[bomAllowed(),'BOM & Syntax'],
+    [productionAllowed(),'Production & Stock'],[planningAllowed(),'Monthly plan entry'],
+   ];
+   entries.push(['division/implements','Implements Division','box',destinations.filter(([allowed])=>allowed).map(([,label])=>label).join(' · ')]);
+  }
+  if(utilityAllowed())entries.push(['price-workings','Price list workings','money','Review Utility costs by supplier, item, batch or barcode.']);
+  const workspaces=entries.length?'<div class="module-cards">'+entries.map(hubCard).join('')+'</div>':'<p>Your account has no workspaces assigned.</p>';
+  return '<div class="purchase-hub purchase-hub-home"><div class="hub-heading">'+head('Farming Hub','Your workspace','')+'</div>'+workspaces+'</div>';
+ }
  function divisionHub(id=ctx().ui.orderId){
   if(id==='implements'&&globalThis.window?.FH_APP_MODE==='purchase'&&implementsAllowed())return head('Farming Hub','Implements has moved','Use the separate Implements site for purchasing, BOMs, production and planning.')+'<a class="button primary" href="https://implements.dvjassociates.com/">Open Implements site</a>';
   const lae=id==='lae',allowed=lae?laeAllowed():id==='implements'&&implementsAllowed();
   if(!allowed)return head('Farming Hub','Division unavailable','Your account does not have access to this division.',button('Home','nav',{to:'home'},'ghost','arrow'));
-  if(lae)return head('Farming Hub','LAE Division','Choose a module.')+'<div class="module-cards">'+visibleLaeModules().map(([to,label,ic,description])=>card(label,description,to,ic)).join('')+'</div>';
+  if(lae){
+   const modules=visibleLaeModules();
+   const groups=[['operations','Purchase operations'],['products','Products'],['analytics','Analytics']];
+   return '<div class="purchase-hub"><div class="hub-heading">'+head('Farming Hub','LAE Division','')+'</div>'+
+    groups.map(([id,label])=>hubGroup(id,label,modules.filter(entry=>entry[5]===id))).join('')+'</div>';
+  }
   return head('Farming Hub','Implements Division','Choose a module.')+'<div class="module-cards">'+(purchaseAllowed()?card('Rotavator purchasing','Purchase prices, monthly MRP, costing and supplier purchase orders.','implements-purchase','money'):'')+(bomAllowed()?card('BOM & Syntax','Model definitions, component quantities and fabrication checks.','bom-management','box'):'')+(productionAllowed()?card('Production & Stock','Material issue, finished machines and serial tracking.','production-stock','box'):'')+(planningAllowed()?card('Monthly plan entry','Submit monthly machine plans and track purchase approval. No costs.','monthly-planning','clock'):'')+'</div>';
  }
- function purchaseAnalyticsHub(){if(!laeImportAllowed())return head('LAE Division','Module unavailable','Your account does not have access to this module.',button('LAE Division','nav',{to:'division/lae'},'ghost','arrow'));return head('LAE Division','Purchase Analytics','Choose a report.')+'<div class="module-cards">'+purchaseReports.map(([to,label,ic,description])=>card(label,description,to,ic)).join('')+'</div>';}
- function orderHub(){if(ctx().ui.orderId==='implements')return divisionHub('implements');if(!laeAllowed())return divisionHub('lae');const division=divisions.find(([id])=>id===ctx().ui.orderId);if(division&&!allowedScope(division[3]))return head('Order Management','Module unavailable','Your account does not have access to this module.',button('Home','nav',{to:'home'},'ghost','arrow'));if(division&&division[0]==='lae-domestic')return head('Order Management','LAE Domestic','')+card('Milking machines','Model BOMs and component Item Master.','domestic/models','box');if(division&&division[0]!=='lae-import')return head('Order Management',division[1],'',button('All categories','nav',{to:'order-management'},'ghost','arrow'))+'<div class="division-pending panel"><span class="module-card-icon">'+icon('clock',24)+'</span><h2>Pending development</h2><p>This division is not available yet.</p>'+button('Open LAE Import','nav',{to:'overview'},'primary','arrow')+'</div>';return head('LAE Division','LAE Purchase Order Module','Orders and supply-chain coordination.')+'<div class="module-cards division-cards">'+visibleDivisions().map(([id,label,to])=>card(label,id==='lae-domestic'?'Milking machines - items & BOMs':to?'Masters, supplier sourcing, purchase orders, production and QC.':'',to||'order-management/'+id,to?'box':'clock',!to)+(id==='lae-import'?card('LAE Import SCM','Commercial invoices, loading plans, RO tracking, India arrival and cost capture.','scm','ship'):'')).join('')+'</div>';}
+ function purchaseAnalyticsHub(){
+  if(!laeImportAllowed())return head('LAE Division','Module unavailable','Your account does not have access to this module.',button('LAE Division','nav',{to:'division/lae'},'ghost','arrow'));
+  return '<div class="purchase-hub"><div class="hub-heading">'+head('LAE Division','Purchase Analytics','')+'</div>'+
+   hubGroup('stock','Stock',purchaseReports.slice(0,2))+hubGroup('landed-cost','Landed cost',purchaseReports.slice(2))+'</div>';
+ }
+ function orderHub(){if(ctx().ui.orderId==='implements')return divisionHub('implements');if(!laeAllowed())return divisionHub('lae');const division=divisions.find(([id])=>id===ctx().ui.orderId);if(division&&!allowedScope(division[3]))return head('Order Management','Module unavailable','Your account does not have access to this module.',button('Home','nav',{to:'home'},'ghost','arrow'));if(division&&division[0]==='lae-domestic')return head('Order Management','LAE Domestic','')+card('Milking machines','Model BOMs and component Item Master.','domestic/models','box');if(division&&division[0]!=='lae-import')return head('Order Management',division[1],'',button('All categories','nav',{to:'order-management'},'ghost','arrow'))+'<div class="division-pending panel"><span class="module-card-icon">'+icon('clock',24)+'</span><h2>Pending development</h2><p>This division is not available yet.</p>'+button('Open LAE Import','nav',{to:'overview'},'primary','arrow')+'</div>';return head('LAE Division','LAE Purchase Order Module','Orders and supply-chain coordination.')+'<div class="module-cards division-cards">'+visibleDivisions().map(([id,label,to])=>card(label,id==='lae-domestic'?'Milking machines - items & BOMs':to?'Masters, supplier sourcing, purchase orders, production and QC.':'',to||'order-management/'+id,to?'box':'clock',{pending:!to})+(id==='lae-import'?card('LAE Import SCM','Commercial invoices, loading plans, RO tracking, India arrival and cost capture.','scm','ship'):'')).join('')+'</div>';}
  function breadcrumb(last){if(!canAccessView())return '<div class="breadcrumb"><a href="#/home">Farming Hub</a><b>Module unavailable</b></div>';const {ui}=ctx(),section=area(),parts=[['home','Farming Hub']],implementsView=['implements','bom-management','production-stock','monthly-planning'].includes(ui.view)||ui.view==='order-management'&&ui.orderId==='implements';
   if(ui.view==='division')last=ui.orderId==='lae'?'LAE Division':'Implements Division';
   else if(implementsView){parts.push(['division/implements','Implements Division']);if(ui.view==='implements')parts.push(['implements-purchase','Rotavator purchasing']);else if(ui.view==='bom-management')parts.push(['bom-management','BOM & Syntax']);else if(ui.view==='production-stock')parts.push(['production-stock','Production & Stock']);else if(ui.view==='monthly-planning')parts.push(['monthly-planning','Monthly plan entry']);else last='Implements Division';}

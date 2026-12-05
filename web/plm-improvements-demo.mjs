@@ -186,9 +186,10 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
   const stages=rows.some(({task})=>task.status==='Deferred')?['Open','In progress','Deferred','Done']:['Open','In progress','Done'];
   return `<div class="plm-demo-board" aria-label="Project task board">${stages.map(stage=>{
    const items=rows.filter(({task})=>task.status===stage);
-   return `<section class="plm-demo-board-column" aria-label="${stage} tasks"><h3>${stage}<span>${items.length}</span></h3>
+   return `<section class="plm-demo-board-column" data-stage="${stage}" aria-label="${stage} tasks"><h3>${stage}<span>${items.length}</span></h3>
     ${items.map(row=>`<article class="plm-demo-board-card">${projectTaskLink(row)}
-     <p>${esc(person(row.task.owner))} · <span class="${overdue(row.task)?'plm-demo-overdue':''}">${esc(dt(row.task.due))}${overdue(row.task)?' · overdue':''}</span></p>
+     <p>${esc(row.category)}${row.code?' · '+esc(row.code):''}</p>
+     <p class="plm-demo-board-meta"><span>${esc(person(row.task.owner))}</span><span class="${overdue(row.task)?'plm-demo-overdue':''}">${esc(dt(row.task.due))}${overdue(row.task)?' · overdue':''}</span></p>
      </article>`).join('')||'<p class="plm-demo-empty">No tasks</p>'}</section>`;
   }).join('')}</div>`;
  }
@@ -348,7 +349,7 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
  function page() {
   syncRoute();
   const data=model.read();
-  const tabs=`<nav class="plm-demo-tabs" aria-label="PLM work views">${[['tasks','NPD tasks'],['improvements','SKU improvements']].map(([id,label])=>`<button type="button" id="plm-tab-${id}" data-action="plm-demo-tab" data-view="${id}" aria-pressed="${view===id}">${label}</button>`).join('')}<a class="button small ghost" href="#/plm-complaints">Complaints</a></nav>`;
+  const tabs=`<nav class="plm-demo-tabs" aria-label="PLM work views">${[['tasks','NPD tasks'],['improvements','SKU improvements']].map(([id,label])=>`<button type="button" id="plm-tab-${id}" data-action="plm-demo-tab" data-view="${id}" aria-pressed="${view===id}">${label}</button>`).join('')}</nav>`;
   const feedback=error?`<p class="plm-demo-alert" id="plm-demo-error" role="alert" tabindex="-1">${esc(error)}</p>`:message?`<p class="plm-demo-notice" role="status">${esc(message)}</p>`:'';
   let content;
   if(draft)content=draftMarkup(data);
@@ -365,7 +366,9 @@ export function createPlmImprovementsDemoUI({esc,button,render,dt,today,model,fi
      ${showFilters?`<section class="plm-demo-toolbar" aria-label="Improvement filters">${filtersMarkup(products,data.owners,records.length)}</section>`:''}${backlog(records,products)}`;
    }
   }
-  return `<div class="plm-demo plm-demo-simple"><header class="plm-demo-top"><h1>Task Manager</h1>${tabs}${live?makeButton('Refresh','refresh',{},'small ghost'):''}</header>${live&&!canWrite()?'<p role="status">Read-only access</p>':''}${stale()?'<p role="alert">The shared workspace has changed or could not be reloaded. Refresh to see the latest saved records.</p>':''}${feedback}${content}</div>`;
+  return `<div class="plm-demo plm-demo-simple">
+   <header class="plm-demo-top"><h1>Task Manager</h1><div class="plm-demo-header-actions"><a class="button small" href="#/plm-complaints">Complaints</a>${live?makeButton('Refresh','refresh',{},'small ghost'):''}</div>${tabs}</header>
+   ${live&&!canWrite()?'<p role="status">Read-only access</p>':''}${stale()?'<p role="alert">The shared workspace has changed or could not be reloaded. Refresh to see the latest saved records.</p>':''}${feedback}${content}</div>`;
  }
 
  function resetView(nextView) {

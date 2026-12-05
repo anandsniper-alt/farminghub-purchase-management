@@ -75,3 +75,158 @@
 @media(prefers-reduced-motion:reduce){.utility-prices *{scroll-behavior:auto!important;transition:none!important}}
 
 @media(max-width:760px){.utility-prices .column-filters input{min-height:44px}}
+
+/* Keep the SKU or batch identity visible while reviewing the wider cost columns. */
+.utility-prices {
+  --utility-divider: #dce5d7;
+  --utility-tint: #eef3e9;
+}
+
+.utility-prices .closing-content {
+  padding: clamp(14px, 2.2vw, 30px) clamp(12px, 2.4vw, 36px) 88px;
+}
+
+.utility-prices .compact-head {
+  margin-bottom: 14px;
+}
+
+.utility-prices .compact-head > div:first-child {
+  min-width: 0;
+}
+
+.utility-prices .compact-head h1 {
+  color: var(--fh-green);
+  font-size: clamp(24px, 2.15vw, 33px);
+  overflow-wrap: anywhere;
+}
+
+.utility-prices .compact-head p,
+.utility-prices .basis-line {
+  font-size: 13px;
+}
+
+.utility-prices .basis-line,
+.utility-prices .stock-grid,
+.utility-prices .remark-panel {
+  border-color: var(--utility-divider);
+  border-radius: 11px;
+}
+
+.utility-prices .basis-line {
+  padding-block: 7px;
+}
+
+.utility-prices .grid-toolbar .actions {
+  gap: 8px 12px;
+}
+
+.utility-prices .stock-grid table {
+  font-size: 13px;
+}
+
+.utility-prices .stock-grid .table-wrap {
+  scroll-padding-inline-start: min(340px, 45%);
+}
+
+.utility-prices .stock-grid thead,
+.utility-prices .stock-grid .pager {
+  background: var(--utility-tint);
+}
+
+.utility-prices .stock-grid thead th {
+  color: var(--fh-green);
+}
+
+.utility-prices .stock-grid :is(td, th) {
+  border-bottom-color: var(--utility-divider);
+}
+
+.utility-prices .stock-grid tbody > tr {
+  --utility-row: var(--white);
+  background: var(--utility-row);
+}
+
+.utility-prices .stock-grid tbody > tr:nth-child(even) {
+  --utility-row: #f8faf5;
+}
+
+.utility-prices .stock-grid tbody > tr:is(:hover, :focus-within) {
+  --utility-row: #edf4e7;
+}
+
+.utility-prices .register .stock-grid tr > :nth-child(2),
+.utility-prices .detail .stock-grid tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--utility-row, var(--utility-tint));
+  border-right: 1px solid var(--utility-divider);
+}
+
+.utility-prices .stock-grid thead tr > th {
+  cursor: default;
+}
+
+.utility-prices .drill:focus-visible {
+  outline-offset: 3px;
+}
+
+.utility-prices .chip,
+.utility-prices .remark-title span,
+.utility-prices .remark-status,
+.utility-prices pre {
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .utility-prices .grid-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .utility-prices .grid-toolbar > .actions {
+    display: contents;
+  }
+
+  .utility-prices .grid-toolbar :is(.supplier-picker, .actions > strong, .filter-help[open]) {
+    grid-column: 1 / -1;
+  }
+
+  .utility-prices .filter-help summary {
+    align-content: center;
+    font-size: 13px;
+  }
+
+  .utility-prices .grid-toolbar :is(.button, .filter-help summary) {
+    min-height: 44px;
+  }
+
+  .utility-prices .register .stock-grid th:first-child,
+  .utility-prices .register .stock-grid td:first-child {
+    min-width: 118px;
+    max-width: 138px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .utility-prices .register .stock-grid .wide-cell,
+  .utility-prices .detail .stock-grid td:first-child {
+    min-width: 145px;
+    max-width: 175px;
+  }
+
+  .utility-prices .stock-grid .table-wrap {
+    scroll-padding-inline-start: min(175px, 55%);
+  }
+
+  .utility-prices .column-filters input {
+    min-width: 90px;
+  }
+
+  .utility-prices .row-trace summary {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

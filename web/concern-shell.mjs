@@ -21,7 +21,10 @@ function button(container, floating = false) {
   control.type = 'button';
   control.className = 'button primary concern-entry' + (floating ? ' concern-launcher' : '');
   control.dataset.developmentRequestOpen = '';
-  control.textContent = 'Log development';
+  const label = document.createElement('span');
+  label.textContent = 'Log development';
+  control.append(label);
+  control.title = label.textContent;
   if (floating) container.append(control);
   else container.prepend(control);
 }
@@ -32,7 +35,13 @@ function hasWorkspace() {
 
 function placeControls() {
   if (!session || !hasWorkspace()) return;
-  button(document.body, true);
+  const tools = app?.querySelector('.topbar .top-tools, main.closing-content .compact-head > .actions');
+  if (tools) {
+    document.querySelector('body > .concern-launcher')?.remove();
+    button(tools);
+  } else {
+    button(document.body, true);
+  }
   button(modalRoot?.querySelector('.modal-head'));
   for (const dialog of moduleDialogs) {
     if (dialog.open) button(dialog.querySelector('.dialog-head'));
