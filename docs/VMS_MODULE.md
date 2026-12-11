@@ -11,9 +11,9 @@ Open **Libraries → Vendor Management (VMS)** with the existing Purchase login.
 3. **Edit profile** to enter multiple contacts, owner, location, expo, product lines, component tags, website, annual production volume and notes. The first contact is the shared primary contact; edits in either VMS or Vendor master synchronize primary name/email/phone/WeChat and city/country. Company name and vendor identity are not replaced with a person's name.
 4. **Evaluate vendor** with available 1–5 ratings. View the calculation and individual scores in Evaluation breakdown. Ratings never automatically activate a supplier or approve a PO.
 5. Record sample status, price/currency and quality notes under **Samples**. These are sourcing records, separate from order-specific pre-production sample approval.
-6. **Add interaction** with notes or supporting files and a required next-follow-up date. Choose NOTE, CALL, MEETING, VISIT, ONLINE or DOCUMENT. Files use protected Purchase storage, supported extensions and the existing 50 MB per-file limit; one VMS submission accepts up to 20 files.
-7. **Follow-ups** lists each supplier's latest dated interaction. Its owner, assigned Purchase owner or a Purchase Manager can complete/reschedule it with notes. Older interactions and changes remain recorded.
-8. **Photos & documents** retains downloadable evidence. **Purchase history** opens the supplier's existing POs. **Sourcing risk** compares product and component coverage. CSV exports use Purchase's existing spreadsheet-escaping helper.
+6. Use **Log interaction** for a supplier conversation. Enter notes or attach supporting files, then add a follow-up date when an action is due. Choose Note, Call, Meeting, Visit, Online conversation or Document. Files use protected Purchase storage, with up to 20 files per submission and the existing 50 MB per-file limit.
+7. **Follow-ups** shows dated supplier follow-ups, including older open actions and completed records. The person who logged the interaction, the assigned Purchase owner or a Purchase Manager can complete or reschedule it with notes.
+8. **Photos & documents** retains downloadable evidence. In **Purchase history**, select the PO number to open the order or **PO interactions** to view its conversations. **Sourcing risk** compares product and component coverage. CSV exports use Purchase's existing spreadsheet-escaping helper.
 
 ## Source and adaptation map
 
@@ -62,7 +62,7 @@ CRM write commands run through `shared/domain.mjs` and `applyVmsCommand`, inside
 
 **Sample purpose:** retain supplier quoted sample price. **Formula:** existing `toMinor` parser converts explicit currency amount to integer minor units; display via `formatMoney`. **Units:** USD/CNY/INR minor units; no cross-currency conversion. **Rounding:** use existing two-decimal money input contract; blank stays null and zero remains zero. **Example:** RMB 125.25 → 12525 CNY minor units. Sample prices do not rewrite price lists, POs or remittances.
 
-**Follow-up purpose:** next CRM action per vendor. Select the latest interaction by occurred date, then creation timestamp and ID. Completed timestamp → Completed; otherwise due day < today's shared `isoDay()` → Overdue, = today → Today, > today → Upcoming. This uses Purchase's existing ISO-day convention. Dates must be real calendar dates; next date cannot precede interaction; future actual interactions are rejected. A backdated note does not displace a later interaction. No background notifications/email messages or PO task copies are created.
+**Follow-up purpose:** show every dated CRM action and surface the next open action per supplier. The latest conversation is determined by interaction date, then creation timestamp and ID. A completed timestamp sets the follow-up to Completed. Open actions use the India business date. Earlier dates are Overdue, the current date is Today and later dates are Upcoming. Use real calendar dates and an interaction date on or before today. If a follow-up is needed, use the interaction date or a later date.
 
 ## Validation and release boundary
 
@@ -83,3 +83,15 @@ Use **Libraries → Vendor Management (VMS)** with the existing Purchase login. 
 ## Current module restoration — 2026-09-13
 
 The core DEC-044 integration was published at runtime 6a2a366. The earlier five-tab description above is historical. The pending DEC-046 / WF-041 build now exposes all twelve original module entry points with working Analytics, dedicated catalogues, product groups/classifications, location/currency settings and conflict-aware automatic sync. See [VMS_PARITY_REPORT.md](VMS_PARITY_REPORT.md) for current use steps, precise boundaries, remaining legacy differences and validation. This new restoration and DEC-045 Minimal/personal-guides changes are **not live**.
+
+## Supplier conversations and PO interactions
+
+Open **Supplier-wide interactions** in Vendor Management to search by name, supplier code or contact. The list shows each supplier once. **Due now** includes suppliers with an overdue follow-up or one due today. **Upcoming** shows suppliers whose earliest open follow-up is in the future. **No history** shows suppliers without a recorded VMS interaction. Open a supplier to view or log a general conversation and its follow-up.
+
+Open **Supplier interactions by PO** from LAE **Order Follow-up**. If a PO is selected, the link opens that PO's interaction history. If a supplier is selected, the link shows its POs. The supplier profile's **Purchase history** also links to all POs for that supplier and to each PO's interactions. The PO number still opens the original purchase order.
+
+PO interactions come from the selected order's **Activity history**. General supplier conversations stay in the supplier profile. Logging a conversation saves an internal record.
+
+**Next follow-up** shows the date on the open supplier follow-up task for that PO. When you log a PO interaction, enter a date to schedule or reschedule the follow-up. Leave it blank to keep the existing date. The order's **Conversation history** retains the date recorded with each dated interaction. Completing the task uses the existing **Order Follow-up** workflow.
+
+Open an order to see **Ordered items**: the item code, item name and quantity saved on each PO line. The worklist also supports searching by item code within the selected supplier.

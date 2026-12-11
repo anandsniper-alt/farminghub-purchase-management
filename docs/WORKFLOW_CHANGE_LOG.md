@@ -1327,3 +1327,7 @@ Select Power Weeder or Brush Cutter, click an engine, then compare grade totals 
 ## LAE Import PO timeline after PI approval
 
 2026-12-01. From the approved PI, record the required initial payment under the PO terms. Confirm the supplier's approved artwork, record technical confirmation, then confirm the production lead time. When the agreed terms require no advance, proceed directly to supplier artwork. For orders already in progress, the timeline marks recorded work complete and directs the buyer to the first outstanding milestone.
+
+## WF-168 · Record a supplier interaction for a PO
+
+Open **Order Follow-up → Supplier interactions by PO**, select the order, and choose **Log PO interaction**. Enter a next follow-up date to schedule or reschedule the reminder. Leave it blank to keep the current date. See the [VMS workflow](VMS_MODULE.md#supplier-conversations-and-po-interactions).

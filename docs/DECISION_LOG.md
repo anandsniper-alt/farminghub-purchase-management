@@ -1435,3 +1435,7 @@ Reuse shared branded tables, controls, focus restoration and audited dialogs (UI
 ## LAE Import milestone sequence after PI approval
 
 2026-12-01. For new LAE Import orders, PI approval opens the initial payment step. Confirm supplier artwork next, then technical specifications, then the supplier's production lead time. Treat previously recorded confirmations on the current revision as evidence for their respective stages. Payment records and production baselines retain their original dates.
+
+## DEC-173 · Keep supplier conversations at their recorded scope
+
+A conversation about a purchase order belongs to that order's activity history. A dated interaction uses the order's existing supplier reminder when it is open. General supplier conversations remain on the vendor profile. See [Supplier conversations and PO interactions](VMS_MODULE.md#supplier-conversations-and-po-interactions).

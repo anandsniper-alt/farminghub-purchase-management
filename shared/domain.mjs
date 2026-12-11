@@ -10,6 +10,7 @@ import {applyVmsCommand,syncVmsPrimaryContact} from './vms.mjs';
 import {templateForCategory,specDescriptionFromValues,brandDeltaSummary} from './plm.mjs';
 import {TRACKING_MILESTONES,previewTrackingImport,previewRateImport,rateVariance,shippingDocReadiness} from './shipping.mjs';
 import {PAYMENT_PLANNER_COMMANDS,applyPaymentPlannerCommand} from './payment-planner.mjs';
+import {taskDay} from './task-reporting.mjs';
 /** Shared transaction rules — local LAE Import alpha.
  * Server calls the same commands as the portable review build. Each command returns
  * a new state; rejected commands do not partially update an order. Monetary amounts
@@ -607,11 +608,19 @@ function dCostCenters(input,lines,previous=null){try{return normalizeCostCenterA
 function dCostCenterFields(value){return Object.hasOwn(value,'costCenterIds')?{costCenterIds:clone(value.costCenterIds),costCenter:costCenterSummary(value.costCenterIds)}:Object.hasOwn(value,'costCenter')?{costCenter:value.costCenter}:{};}
 function dEvidence(state,ids,orderId,scope='LAE_IMPORT'){const fileIds=[...new Set(Array.isArray(ids)?ids:[ids])];ensure(fileIds.length,'Upload the supporting evidence file first.');const attachments=fileIds.map(id=>{const f=state.files.find(f=>f.id===id);ensure(f&&f.scope===scope,'Upload the supporting evidence file first.');if(orderId)ensure(f.orderIds.includes(orderId),'Evidence must belong to this order.');return f;});return {...attachments[0],fileIds,attachments};}
 function dAttach(o,f,type,ctx,shipmentId=null){const documents=(f.attachments||[f]).map(file=>({id:ctx.id(),fileId:file.id,name:file.name,mime:file.mime,size:file.size,type,shipmentId,status:'FINAL',revision:o.revision,uploadedAt:ctx.now,uploadedBy:ctx.user.name}));o.documents.push(...documents);return documents.length===1?documents[0]:{fileIds:documents.map(d=>d.fileId),documents};}
-function dEvent(state,ctx,entityType,entityId,action,summary,previous=null,updated=null){const approvalCommand=ctx.command==='RETURN_PI'?'APPROVE_PI':ctx.command==='RETURN_AMENDMENT'?'APPROVE_AMENDMENT':action==='RESIDUAL_PAYMENT_REPORTED'||['CONFIGURE_CI_PAYMENTS','APPROVE_COMMERCIAL_INVOICE','CANCEL_COMMERCIAL_INVOICE'].includes(ctx.command)?'AUTHORIZE_PAYMENT':ctx.command;state.events.push({id:ctx.id(),at:ctx.now,actorId:ctx.user.id,actorName:ctx.user.name,entityType,entityId,action,summary,oldValue:clone(previous),newValue:clone(updated),source:'User action',...(APPROVAL_STAGES.some(s=>s.command===approvalCommand)?{approvalControl:{command:ctx.command,revision:state.approvalControls?.revision||0,roles:['ADMIN',...approvalRoles(state,approvalCommand)]}}:{})});}
+function dEvent(state,ctx,entityType,entityId,action,summary,previous=null,updated=null){const approvalCommand=ctx.command==='RETURN_PI'?'APPROVE_PI':ctx.command==='RETURN_AMENDMENT'?'APPROVE_AMENDMENT':action==='RESIDUAL_PAYMENT_REPORTED'||['CONFIGURE_CI_PAYMENTS','APPROVE_COMMERCIAL_INVOICE','CANCEL_COMMERCIAL_INVOICE'].includes(ctx.command)?'AUTHORIZE_PAYMENT':ctx.command;const event={id:ctx.id(),at:ctx.now,actorId:ctx.user.id,actorName:ctx.user.name,entityType,entityId,action,summary,oldValue:clone(previous),newValue:clone(updated),source:'User action',...(APPROVAL_STAGES.some(s=>s.command===approvalCommand)?{approvalControl:{command:ctx.command,revision:state.approvalControls?.revision||0,roles:['ADMIN',...approvalRoles(state,approvalCommand)]}}:{})};state.events.push(event);return event;}
 function dSnapshot(state,o,ctx){const missingPlm=missingApprovedPlmLines(state,o).map(l=>({lineId:l.id,erpItemCode:l.code,baseItemCode:l.baseItemCode||l.baseCode||null,status:'PLM_SPECIFICATION_NOT_AVAILABLE'}));return {number:o.number,currency:o.currency,vendor:clone(state.vendors.find(v=>v.id===o.vendorId)),scope:o.scope,requestedPortDate:o.requestedPortDate,paymentMethod:o.paymentMethod,priceListCurrency:o.priceListCurrency,priceConversion:clone(o.priceConversion||null),paymentTerms:clone(o.paymentTerms),incoterm:o.incoterm,route:clone(state.routes.find(r=>r.id===o.routeId)),productionDays:o.productionDays,planningTat:o.planningTat,planningMode:o.planningMode||'LEGACY',planningBasis:clone(o.planningBasis||null),planningOverrideReason:o.planningOverrideReason||'',warehouse:o.warehouse,...dCostCenterFields(o),channel:o.channel,notes:o.notes,lines:o.lines.map(l=>({...clone(l),specification:clone(approvedSpec(state,l.baseId,l.specId))})),plmWarnings:missingPlm,artwork:clone(o.artwork.current),artworkHistory:clone(o.artwork.history),attachments:o.documents.filter(d=>['ARTWORK','SPECIFICATION'].includes(d.type)).map(clone),totalMinor:orderTotal(o),at:ctx.now,by:ctx.user.name};}
 function dActual(date,label,ctx,min){dateRequired(date,label);ensure(date<=ctx.now.slice(0,10),label+' cannot be in the future.');if(min)ensure(date>=min,label+' cannot precede '+min+'.');}
 function dLate(baseline,actual,reason,remarks){ensure(text(remarks),'Remarks are mandatory.');const delay=Math.max(0,daysBetween(baseline,actual));if(delay)ensure(REASONS.includes(reason),'Select a standard reason for the delay.');return {delayDays:delay,reason:delay?reason:null,remarks:text(remarks)};}
-function dTask(o,ctx,due,title='Supplier follow-up',recurring=true){return {id:ctx.id(),title,due:due||addDays(ctx.now,o.followupFrequency===2?3:7),ownerId:o.buyerId,recurring,completedAt:null,createdAt:ctx.now};}
+const supplierFollowUpTitle='Supplier follow-up';
+function dTask(o,ctx,due,title=supplierFollowUpTitle,recurring=true){return {id:ctx.id(),title,due:due||addDays(ctx.now,o.followupFrequency===2?3:7),ownerId:o.buyerId,recurring,completedAt:null,createdAt:ctx.now};}
+export function nextPoSupplierFollowUp(order){
+ const due=t=>dateValid(t.due)?t.due:'9999-12-31';
+ return (order.tasks||[]).filter(t=>!t.completedAt&&!t.systemClosed&&!t.bookingShipmentId&&
+  (t.supplierConversationEventId||t.recurring===true&&t.title===supplierFollowUpTitle))
+  .sort((a,b)=>Number(Boolean(b.supplierConversationEventId))-Number(Boolean(a.supplierConversationEventId))||
+   due(a).localeCompare(due(b))||a.id.localeCompare(b.id))[0];
+}
 const bookingTaskTitle=s=>'Container booking · '+s.number;
 const bookingCancelledOutcome='Not applicable after shipment cancellation';
 const manuallyCreatedTask=e=>e.entityType==='order'&&e.action==='TASK_CREATED';
@@ -878,7 +887,28 @@ function dExecute(state,command,user,{now,id,readComplaintForecast},projection=f
  }else if(type==='COMPLETE_FOLLOWUP'){
   const o=order(),t=o.tasks.find(t=>t.id===p.taskId);ensure(t&&!t.completedAt,'Task is not open.');ensure(text(p.contact)&&text(p.method)&&text(p.outcome),'Record contact person, communication method and outcome.');const late=dLate(t.due,isoDay(now),p.reason||p.delayReason,p.remarks);const old=clone(t);Object.assign(t,{completedAt:now,completedBy:user.name,contact:text(p.contact),method:text(p.method),outcome:text(p.outcome),...late});if(t.recurring&&!['PORT_ARRIVED','SHORT_CLOSED'].includes(orderStatus(o))){const next=p.nextDue||addDays(now,o.followupFrequency===2?3:7);dateRequired(next,'Next follow-up');ensure(next>=isoDay(now)&&next<=addDays(now,7),'Next recurring follow-up must be within seven days.');o.tasks.push(dTask(o,ctx,next));}log(o,'FOLLOWUP_COMPLETED','Follow-up closed with supplier feedback.',old,t);
  }else if(type==='ADD_NOTE'){
-  const o=order();ensure(text(p.remarks),'Interaction/correction remarks are required.');const correctionOf=p.correctsEventId||p.corrects||null;if(correctionOf)ensure(state.events.some(e=>e.id===correctionOf&&e.entityType==='order'&&e.entityId===o.id),'Correction must reference an event on this order.');log(o,correctionOf?'CORRECTION':'INTERACTION',text(p.remarks),null,{contact:text(p.contact),method:text(p.method),correctionOf,correctsEventId:correctionOf});
+  const o=order(),remarks=text(p.remarks),correctionOf=p.correctsEventId||p.corrects||null,nextFollowUpAt=p.nextFollowUpAt??'';
+  ensure(remarks,'Interaction/correction remarks are required.');
+  if(correctionOf)ensure(state.events.some(e=>e.id===correctionOf&&e.entityType==='order'&&e.entityId===o.id),'Correction must reference an event on this order.');
+  let task,previousTask;
+  if(nextFollowUpAt!==''){
+   ensure(!correctionOf,'Use a new supplier interaction to schedule a follow-up.');
+   dateRequired(nextFollowUpAt,'Next follow-up date');
+   ensure(nextFollowUpAt>=taskDay(now),'Next follow-up date must be today or later in India.');
+   task=nextPoSupplierFollowUp(o);
+   if(task)previousTask=clone(task);
+   else task=dTask(o,ctx,nextFollowUpAt,'Supplier conversation follow-up',false);
+  }
+  const interaction=log(o,correctionOf?'CORRECTION':'INTERACTION',remarks,null,{
+   contact:text(p.contact),method:text(p.method),correctionOf,correctsEventId:correctionOf,
+   ...(task?{nextFollowUpAt,followUpTaskId:task.id}:{})
+  });
+  if(task){
+   Object.assign(task,{due:nextFollowUpAt,supplierConversationEventId:interaction.id});
+   if(!previousTask)(o.tasks??=[]).push(task);
+   const summary=!previousTask?'Supplier conversation follow-up scheduled.':previousTask.due===task.due?'Supplier conversation linked to the open follow-up.':'Supplier conversation follow-up rescheduled.';
+   log(o,previousTask?'TASK_UPDATED':'TASK_CREATED',summary,previousTask||null,task);
+  }
  }else if(type==='PLAN_LOADING'){
   ensure(canCreate(user),'Shipping access is required.','FORBIDDEN');ensure(['SINGLE_ORDER','MULTIPLE_ORDERS','MULTIPLE_SUPPLIERS'].includes(p.loadingMode),'Select a loading type.');ensure(text(p.remarks),'Loading instructions / reason are required.');ensure(text(p.origin)&&text(p.destination),'Origin and destination are required.');ensure(Array.isArray(p.orders)&&p.orders.length>0&&p.orders.length<=100,'Select items from 1-100 orders.');
   const seen=new Set(),selected=p.orders.map(entry=>{ensure(!seen.has(entry.orderId),'An order may appear only once in this plan.');seen.add(entry.orderId);const o=dFindOrder(state,entry.orderId,user,true);ensure(o.pi?.status==='APPROVED','Every loading order requires an approved PI.');ensure(Array.isArray(entry.lines)&&entry.lines.length>0&&entry.lines.length<=1000,'Select 1-1,000 items per order.');ensure(entry.lines.every(l=>Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0),'Selected items require positive whole loading quantities.');return {entry,o};});
