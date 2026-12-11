@@ -470,3 +470,9 @@ body[data-preview-theme="minimal"] .user-access-scroll:focus-visible{outline-off
   body[data-preview-theme=minimal] .page-head:has([data-action=ro-refresh]:only-child) .head-actions,
   body[data-preview-theme=minimal] .page-head:has([data-action=stock-aging-refresh]:only-child) .head-actions {width:auto;}
 }
+
+body[data-preview-theme=minimal] a.button.po-back-link {
+  align-self: flex-start;
+  margin-bottom: 12px;
+  min-height: 44px;
+}
