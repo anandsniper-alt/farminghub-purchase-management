@@ -47,8 +47,45 @@ function installPurchaseDrawer(){
 }
 /** Presentation hierarchy only. Existing routes and server scopes stay authoritative. */
 export function moduleDestination(to){const path=to==='lae-sales-analytics'?'/lae-analytics/':to==='price-workings'?'/price-workings/':to==='bom-management'?'/bom/':to==='production-stock'?'/production/':to==='monthly-planning'?'/planning/':to==='implements-purchase'?'/implements/#/models':'/#/'+to;return typeof location!=='undefined'&&location.protocol==='file:'?'https://purchase.dvjassociates.com'+path:path;}
+const localHash=value=>typeof value==='string'&&/^#\/[a-z][a-z0-9-]*(?:[/?][^\u0000-\u001f]*)?$/.test(value);
+function backScreen(hash){
+ const [path,query]=hash.split('?');
+ if(path==='#/vms/module/order-interactions')return path+'|'+(new URLSearchParams(query).get('po')||'');
+ return ['#/orders','#/tasks','#/vms/module/interactions'].includes(path)?path:hash;
+}
+// Keep only routes visited in this signed-in tab. A direct link uses the page's parent.
+export function createPurchaseBackTrail(){
+ let actor,current,parents=[],pending;
+ const visited=new Map(),limit=40;
+ function reset(){actor=current=pending=null;parents=[];visited.clear();}
+ function observe(user,hash,label,key){
+  if(actor!==user){reset();actor=user;}
+  if(!localHash(hash))hash='#/home';
+  const screen=backScreen(hash),saved=key&&visited.get(key);
+  if(pending?.hash===hash)parents=pending.parents;
+  else if(saved?.screen===screen)parents=saved.parents;
+  else if(current&&current.screen!==screen){
+   parents=parents.at(-1)?.hash===hash?parents.slice(0,-1):[...parents,current].slice(-limit);
+  }
+  pending=null;
+  current={hash,label,screen,key};
+  if(key){visited.set(key,{screen,parents});if(visited.size>limit*2)visited.delete(visited.keys().next().value);}
+ }
+ function target(fallback){const to=parents.at(-1)||fallback;return to&&localHash(to.hash)&&to.hash!==current?.hash?to:null;}
+ function back(browser,hash){
+  if(!localHash(hash))return;
+  const previous=parents.at(-1),matched=previous?.hash===hash;
+  pending={hash,parents:matched?parents.slice(0,-1):[]};
+  const nav=browser.navigation,entry=matched&&previous.key&&nav?.entries().find(e=>e.key===previous.key);
+  if(entry?.sameDocument&&entry.index<nav.currentEntry.index&&new URL(entry.url).hash===hash){
+   browser.history.go(entry.index-nav.currentEntry.index);
+  }else browser.location.replace(hash);
+ }
+ return {observe,target,back,reset};
+}
 export function createNavigation(host){
  installPurchaseDrawer();
+ const backTrail=createPurchaseBackTrail();
  const {icon,esc,head,button}=host,ctx=host.context;
  const divisions=[['lae-import','LAE Import Order Management','overview','LAE_IMPORT'],['lae-domestic','LAE Domestic','domestic/models','LAE_DOMESTIC']];
  const laeModules=[
@@ -180,7 +217,7 @@ export function createNavigation(host){
    hubGroup('stock','Stock',purchaseReports.slice(0,2))+hubGroup('landed-cost','Landed cost',purchaseReports.slice(2))+'</div>';
  }
  function orderHub(){if(ctx().ui.orderId==='implements')return divisionHub('implements');if(!laeAllowed())return divisionHub('lae');const division=divisions.find(([id])=>id===ctx().ui.orderId);if(division&&!allowedScope(division[3]))return head('Order Management','Module unavailable','Your account does not have access to this module.',button('Home','nav',{to:'home'},'ghost','arrow'));if(division&&division[0]==='lae-domestic')return head('Order Management','LAE Domestic','')+card('Milking machines','Model BOMs and component Item Master.','domestic/models','box');if(division&&division[0]!=='lae-import')return head('Order Management',division[1],'',button('All categories','nav',{to:'order-management'},'ghost','arrow'))+'<div class="division-pending panel"><span class="module-card-icon">'+icon('clock',24)+'</span><h2>Pending development</h2><p>This division is not available yet.</p>'+button('Open LAE Import','nav',{to:'overview'},'primary','arrow')+'</div>';return head('LAE Division','LAE Purchase Order Module','Orders and supply-chain coordination.')+'<div class="module-cards division-cards">'+visibleDivisions().map(([id,label,to])=>card(label,id==='lae-domestic'?'Milking machines - items & BOMs':to?'Masters, supplier sourcing, purchase orders, production and QC.':'',to||'order-management/'+id,to?'box':'clock',{pending:!to})+(id==='lae-import'?card('LAE Import SCM','Commercial invoices, loading plans, RO tracking, India arrival and cost capture.','scm','ship'):'')).join('')+'</div>';}
- function breadcrumb(last){if(!canAccessView())return '<div class="breadcrumb"><a href="#/home">Farming Hub</a><b>Module unavailable</b></div>';const {ui}=ctx(),section=area(),parts=[['home','Farming Hub']],implementsView=['implements','bom-management','production-stock','monthly-planning'].includes(ui.view)||ui.view==='order-management'&&ui.orderId==='implements';
+ function breadcrumbParts(last){if(!canAccessView())return [['home','Farming Hub'],[null,'Module unavailable']];const {ui}=ctx(),section=area(),parts=[['home','Farming Hub']],implementsView=['implements','bom-management','production-stock','monthly-planning'].includes(ui.view)||ui.view==='order-management'&&ui.orderId==='implements';
   if(ui.view==='division')last=ui.orderId==='lae'?'LAE Division':'Implements Division';
   else if(implementsView){parts.push(['division/implements','Implements Division']);if(ui.view==='implements')parts.push(['implements-purchase','Rotavator purchasing']);else if(ui.view==='bom-management')parts.push(['bom-management','BOM & Syntax']);else if(ui.view==='production-stock')parts.push(['production-stock','Production & Stock']);else if(ui.view==='monthly-planning')parts.push(['monthly-planning','Monthly plan entry']);else last='Implements Division';}
   else if(section==='analytics'){parts.push(['division/lae','LAE Division']);last='Sales Analytics';}
@@ -202,9 +239,27 @@ export function createNavigation(host){
    if(ui.view==='order-management')last=divisions.find(([id])=>id===ui.orderId)?.[1]||'LAE Purchase Order Module';
    else{parts.push(['orders','Orders']);if(ui.view==='orders')last='Orders';}
   }
-  else if(section==='vms')parts.push(['division/lae','LAE Division'],['orders','Orders'],['vms','Vendor Management System']);
-  if(ui.view!=='home'&&last!==parts.at(-1)[1])parts.push([null,last]);const external=['price-workings','implements','bom-management','production-stock','monthly-planning'].includes(ui.view);
-  return '<div class="breadcrumb">'+parts.map(([to,title],i)=>(i?icon('chevron',11):'')+(to&&i<parts.length-1?'<a href="'+(['price-workings','implements-purchase','bom-management','production-stock'].includes(to)?moduleDestination(to):(external?'/#/':'#/')+to)+'">'+esc(title)+'</a>':'<b>'+esc(title)+'</b>')).join('')+'</div>';
+  else if(section==='vms'&&ui.vmsPage==='order-interactions'){
+   parts.push(['division/lae','LAE Division'],['tasks','Order Follow-up']);last='Supplier interactions by PO';
+   const query=new URLSearchParams(globalThis.location?.hash.split('?')[1]);
+   if(query.get('po')){query.delete('po');parts.push(['vms/module/order-interactions'+(query.size?'?'+query:''),last]);last='PO conversation';}
+  }else if(section==='vms'){parts.push(['division/lae','LAE Division'],['orders','Orders'],['vms','Vendor Management System']);if(ui.vmsPage==='interactions')last='Supplier-wide interactions';else if(ui.orderId&&last==='Vendor Management System')last='Supplier profile';}
+  if(ui.view!=='home'&&last!==parts.at(-1)[1])parts.push([null,last]);return parts;
+ }
+ function breadcrumb(last,parts=breadcrumbParts(last)){
+  const external=['price-workings','implements','bom-management','production-stock','monthly-planning'].includes(ctx().ui.view);
+  return '<div class="breadcrumb">'+parts.map(([to,title],i)=>(i?icon('chevron',11):'')+(to&&i<parts.length-1?'<a href="'+esc(['price-workings','implements-purchase','bom-management','production-stock'].includes(to)?moduleDestination(to):(external?'/#/':'#/')+to)+'">'+esc(title)+'</a>':'<b>'+esc(title)+'</b>')).join('')+'</div>';
+ }
+ function headerNavigation(last){
+  const {user,ui}=ctx(),parts=breadcrumbParts(last),parent=parts.at(-2),hash=location.hash||'#/home';
+  backTrail.observe(user.id,hash,parts.at(-1)[1],window.navigation?.currentEntry?.key);
+  let fallback=parent&&{hash:'#/'+parent[0],label:parent[1]};
+  if(ui.view==='order'&&fallback?.hash==='#/orders'){
+   const from=new URLSearchParams(new URLSearchParams(hash.split('?')[1]).get('from')||'');
+   if(from.size)fallback={...fallback,hash:'#/orders?'+from};
+  }
+  const to=backTrail.target(fallback),label=to?esc('Back to '+to.label):'';
+  return (to?'<a class="button purchase-header-back" href="'+esc(to.hash)+'" data-action="purchase-header-back" aria-label="'+label+'" title="'+label+'"><span aria-hidden="true">←</span> Back</a>':'')+breadcrumb(last,parts);
  }
  function canAccessView(view=ctx().ui.view){
   if(view==='division')return ctx().ui.orderId==='lae'?laeAllowed():ctx().ui.orderId==='implements'&&implementsAllowed();
@@ -232,5 +287,5 @@ export function createNavigation(host){
   return '<nav class="tabs" aria-label="Import Payments sections">'+[['payments','Payment reconciliation'],['payment-planner','Payment planner']].map(([to,label])=>'<button type="button" class="tab '+(ctx().ui.view===to?'active':'')+'" data-action="nav" data-to="'+to+'"'+(ctx().ui.view===to?' aria-current="page"':'')+'>'+label+'</button>').join('')+'</nav>';
  }
  const showImportTools=()=>area()==='orders'&&!['order-management','implements'].includes(ctx().ui.view);
- return {sidebar,home,divisionHub,orderHub,purchaseAnalyticsHub,breadcrumb,area,canAccessView,paymentSections,plmParentLink,showImportTools};
+ return {sidebar,home,divisionHub,orderHub,purchaseAnalyticsHub,breadcrumb,headerNavigation,goBack:hash=>backTrail.back(window,hash),resetBack:backTrail.reset,area,canAccessView,paymentSections,plmParentLink,showImportTools};
 }

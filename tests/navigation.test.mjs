@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNavigation,moduleDestination as globalDestination} from '../web/navigation.mjs';
+import {createNavigation,createPurchaseBackTrail,moduleDestination as globalDestination} from '../web/navigation.mjs';
 import {renderModuleShell,moduleDestination,implementsSections} from '../web/implements/shell.mjs';
 import {LAE_ANALYTICS_SECTIONS} from '../web/lae-sales-analytics.mjs';
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
@@ -14,6 +14,49 @@ const laeModules=[
 ];
 const cardDestinations=html=>[...html.matchAll(/<a class="module-card [^"]*" href="([^"]+)"/g)].map(([,href])=>href);
 const currentSections=html=>[...html.matchAll(/data-to="([^"]+)" aria-current="page"/g)].map(([,to])=>to);
+
+test('PO conversation Back restores the exact filtered list, then its source, skipping filter changes',()=>{
+ const back=createPurchaseBackTrail(),user='test-buyer',entry='#/tasks?status=OVERDUE',list='#/vms/module/order-interactions';
+ const filtered=list+'?supplier=test&q=ABC&page=2',details=filtered+'&po=p1',parent={hash:'#/tasks',label:'Order Follow-up'};
+ const visit=(hash,key)=>back.observe(user,hash,'Page',key);
+ visit(entry,'a');visit(list,'b');visit(list+'?supplier=test','c');visit(filtered,'d');visit(details,'e');
+ assert.equal(back.target(parent).hash,filtered);
+ const deltas=[],replacements=[];
+ const browser={navigation:{currentEntry:{index:4},entries:()=>[{index:3,key:'d',sameDocument:true,url:'https://example.test/'+filtered}]},history:{go:d=>deltas.push(d)},location:{replace:h=>replacements.push(h)}};
+ back.back(browser,filtered);assert.deepEqual(deltas,[-1]);assert.deepEqual(replacements,[]);
+ visit(filtered,'d');assert.equal(back.target(parent).hash,entry);
+ visit(details,'e');assert.equal(back.target(parent).hash,filtered); // native Forward
+ back.observe('another-buyer',details,'Page','e');assert.deepEqual(back.target(parent),parent);
+});
+
+test('direct conversation returns to its list and then the parent without bouncing or leaving Purchase',()=>{
+ const back=createPurchaseBackTrail(),list='#/vms/module/order-interactions?supplier=s&page=2',detail=list+'&po=test',tasks='#/tasks',buyer='b';
+ const moved=[],browser={location:{replace:h=>moved.push(h)}};
+ back.observe(buyer,detail,'Conversation');
+ assert.equal(back.target({hash:list,label:'List'}).hash,list);back.back(browser,list);
+ back.observe(buyer,list,'List');assert.equal(back.target({hash:tasks,label:'Follow-up'}).hash,tasks);
+ back.back(browser,tasks);back.observe(buyer,tasks,'Follow-up');
+ assert.equal(back.target({hash:'https://example.test',label:'External'}),null);
+ back.back(browser,'//example.test');assert.deepEqual(moved,[list,tasks]);
+});
+
+test('the supplier PO worklist names its actual screen and takes a direct visit back to Order Follow-up',()=>{
+ const beforeWindow=globalThis.window,beforeLocation=globalThis.location;
+ try{
+  const list='#/vms/module/order-interactions?supplier=one&q=A%26B&page=2';
+  globalThis.window={};globalThis.location={hash:list};
+  const ui={view:'vms',vmsPage:'order-interactions'},nav=createNavigation(host(ui,{id:'test',role:'ADMIN'}));
+  assert.match(nav.headerNavigation('Vendor Management System'),/href="#\/tasks" data-action="purchase-header-back"/);
+  assert.match(nav.breadcrumb('Vendor Management System'),/<b>Supplier interactions by PO<\/b>/);
+  globalThis.location.hash=list+'&po=test';
+  const header=createNavigation(host(ui,{id:'test',role:'ADMIN'})).headerNavigation('Vendor Management System');
+  assert.match(header,/href="#\/vms\/module\/order-interactions\?supplier=one&amp;q=A%26B&amp;page=2" data-action="purchase-header-back"/);
+  assert.match(header,/<b>PO conversation<\/b>/);
+ }finally{
+  if(beforeWindow===undefined)delete globalThis.window;else globalThis.window=beforeWindow;
+  if(beforeLocation===undefined)delete globalThis.location;else globalThis.location=beforeLocation;
+ }
+});
 
 test('separate Purchase home and menus omit Implements while old division bookmarks point to the new site',()=>{
  const original=globalThis.window;

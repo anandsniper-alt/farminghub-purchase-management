@@ -92,6 +92,8 @@ Open **Supplier interactions by PO** from LAE **Order Follow-up**. If a PO is se
 
 PO interactions come from the selected order's **Activity history**. General supplier conversations stay in the supplier profile. Logging a conversation saves an internal record.
 
+Use **← Back** beside the menu to return to the previous Purchase screen. When you open a PO from the interaction list, Back restores the selected supplier, search and page. When you open a conversation from a direct link, Back opens its PO list. A direct link to that list returns to **Order Follow-up**.
+
 **Next follow-up** shows the date on the open supplier follow-up task for that PO. When you log a PO interaction, enter a date to schedule or reschedule the follow-up. Leave it blank to keep the existing date. The order's **Conversation history** retains the date recorded with each dated interaction. Completing the task uses the existing **Order Follow-up** workflow.
 
 Open an order to see **Ordered items**: the item code, item name and quantity saved on each PO line. The worklist also supports searching by item code within the selected supplier.
