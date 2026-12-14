@@ -23,6 +23,18 @@ test('an SCM booking linked from a PO preselects its supplier and the exact rese
  assert.match(html,/max="15"/);
  assert.match(html,/Commercial invoice number/);
 });
+test('commercial invoice booking pairs each PO with its own supplier PI on item and plan rows',()=>{
+ const {page,o,state}=setup();
+ o.pi={number:'SUP<64>&1'};
+ const second={...o,id:'po2',number:'PO 2',pi:{number:'SUP-65'},shipments:[]};
+ state.orders.push(second,{...second,id:'po3',number:'PO 3',pi:null});
+ const html=page('book=1&po=po1');
+ assert.match(html,/<th scope="col">PO<\/th><th scope="col">Supplier PI no\.<\/th><th scope="col">Item<\/th>/);
+ assert.match(html,/<td><a href="#\/order\/po1">PO 1<\/a><\/td><td>SUP&lt;64&gt;&amp;1<\/td><td>ITEM<\/td>/);
+ assert.match(html,/<td><a href="#\/order\/po2">PO 2<\/a><\/td><td>SUP-65<\/td><td>ITEM<\/td>/);
+ assert.match(html,/<td><a href="#\/order\/po3">PO 3<\/a><\/td><td>PI not recorded<\/td><td>ITEM<\/td>/);
+ assert.match(html,/<td><a href="#\/order\/po1">PO 1<\/a><\/td><td>SUP&lt;64&gt;&amp;1<\/td><td>P1<\/td>/);
+});
 test('SCM scopes the legacy evidence and costing adapters to the selected PO',()=>{
  const {page,o}=setup();
  o.shipments[0].actualArrival='2026-11-22';

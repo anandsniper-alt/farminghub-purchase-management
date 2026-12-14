@@ -59,6 +59,7 @@ export function createScmUI({context, esc, head, command, uploadMany, legacyShip
  const list = (cols,rows,empty) => rows.length?'<div class="scm-scroll" role="region" tabindex="0" aria-label="'+esc(cols.join(', '))+'"><table><thead><tr>'+cols.map(x=>'<th scope="col">'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p class="muted">'+esc(empty)+'</p>';
  const status = inv=>inv.cancelledAt?'Cancelled':inv.loadedAt?'Loaded':inv.releasedAt?'Container released':'Booked';
  const poLink = id=>order(id)?'<a href="#/order/'+encodeURIComponent(id)+'">'+esc(order(id).number)+'</a>':'PO unavailable';
+ const supplierPiCell = o=>esc(String(o.pi?.number??'').trim()||'PI not recorded');
  const poLinks = inv=>inv.members.map(m=>poLink(m.orderId)).join(', ');
  const stageLabel = code=>STAGES.find(([key])=>key===code)?.[1]||code;
  const nextStage = ro=>STAGES.find(([s])=>!(ro.stages||[]).some(step=>step.stage===s));
@@ -199,8 +200,8 @@ export function createScmUI({context, esc, head, command, uploadMany, legacyShip
  const savedPlan=s=>s.status==='PLANNED'&&(!s.bookingStatus||s.bookingStatus==='PLANNED')&&!s.scmInvoiceId&&!s.roGroupId&&!s.forwarderRef&&!s.actualDeparture;
  const bookable = () => data().orders.filter(o=>visible(o) && !o.manualClosed && o.productionCompletedAt && o.bulkQc?.result==='PASS' && o.revisions?.length && !o.amendment && editable([o]) && (o.lines.some(l=>remaining(o,l)>0)||o.shipments.some(savedPlan)));
  function quantities(lines,col='Unbooked'){
-  return list(['PO','Item',col,'Quantity'],lines.map(({o,line,qty,plan})=>[
-   poLink(o.id),esc(line.code||line.name||line.id),String(qty),
+  return list(['PO','Supplier PI no.','Item',col,'Quantity'],lines.map(({o,line,qty,plan})=>[
+   poLink(o.id),supplierPiCell(o),esc(line.code||line.name||line.id),String(qty),
    '<input '+attrs({type:'number',min:0,max:qty,step:1,'aria-label':'Quantity for '+o.number+' '+(line.code||line.name||line.id), 'data-scm-line':line.id,'data-order':o.id,'data-plan':plan,placeholder:'0'})+'>'
   ]),'No quantities available for this supplier.');
  }
@@ -210,9 +211,9 @@ export function createScmUI({context, esc, head, command, uploadMany, legacyShip
   const plans=orders.flatMap(o=>o.shipments.filter(savedPlan).map(s=>{
    const items=s.lines.map(l=>(o.lines.find(x=>x.id===l.lineId)?.code||l.lineId)+' × '+l.quantity).join(', ');
    const checked=params().get('po')===o.id&&params().get('plan')===s.id?' checked':'';
-   return [poLink(o.id),esc(s.number),esc(items),'<input type="checkbox"'+checked+' data-scm-plan="'+esc(s.id)+'" data-order="'+esc(o.id)+'" aria-label="Use '+esc(s.number)+'">'];
+   return [poLink(o.id),supplierPiCell(o),esc(s.number),esc(items),'<input type="checkbox"'+checked+' data-scm-plan="'+esc(s.id)+'" data-order="'+esc(o.id)+'" aria-label="Use '+esc(s.number)+'">'];
   }));
-  return quantities(unbooked)+(plans.length?'<h3>Use a saved loading plan</h3><p>Select one complete plan per PO, or enter its unbooked quantities above.</p>'+list(['PO','Plan','Items','Use plan'],plans,''):'');
+  return quantities(unbooked)+(plans.length?'<h3>Use a saved loading plan</h3><p>Select one complete plan per PO, or enter its unbooked quantities above.</p>'+list(['PO','Supplier PI no.','Plan','Items','Use plan'],plans,''):'');
  }
  function booking(){
   const requested=order(params().get('po')),eligible=bookable(), suppliers=[...new Set(eligible.map(o=>o.vendorId))].sort((a,b)=>supplier(a).localeCompare(supplier(b)));
