@@ -166,6 +166,21 @@
  display:flex;flex-flow:row nowrap;align-items:stretch;overflow-x:auto;
  gap:0;margin:0;padding:18px 12px 14px;scrollbar-color:#a6bca8 #f4f7f2
 }
+.po-milestone-intro{margin-bottom:0;border-bottom:0;border-radius:14px 14px 0 0}
+.po-milestone-dock{margin:0;border-block:0;border-radius:0;background:var(--surface,#fff)}
+.po-milestone-details{border-top:0;border-radius:0 0 14px 14px;overflow:visible;display:flow-root}
+@media screen{
+ .workspace[data-view="order"] .po-milestone-dock{
+  position:sticky;top:var(--fh-drawer-top,76px);z-index:5;box-shadow:0 1px 0 var(--line,#d9e0d5)
+ }
+ .po-milestone-dock .po-cycle-rail{max-height:32vh;max-height:32dvh;overflow:auto;box-sizing:border-box}
+ .po-milestone-details>.po-branch-lead{z-index:6}
+ .po-milestone-dock~* :is(a[href],button,input,select,textarea,summary,[tabindex]){
+  scroll-margin-block-start:calc(var(--fh-drawer-top,76px) + 32vh + 4px);
+  scroll-margin-block-start:calc(var(--fh-drawer-top,76px) + 32dvh + 4px)
+ }
+}
+@media print{.po-milestone-dock{overflow:visible}.po-milestone-dock .po-cycle-rail{flex-wrap:wrap;overflow:visible}}
 .po-cycle-rail>.step{
  position:relative;flex:0 0 108px;min-width:0;display:flex;flex-direction:column;align-items:center;
  gap:3px;padding:4px 5px;margin:0;border:0;border-radius:4px;background:transparent;

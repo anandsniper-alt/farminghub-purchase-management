@@ -172,9 +172,11 @@ export function renderPoScmTimeline(state, order, {esc,dt}, trunk='') {
     (roFor(invoices[0])?roNode(roFor(invoices[0]),invoices,{milestones:false}):'<p class="cycle-future">RO pending at loading</p>')+'</details>':'';
   const lead='<div class="po-branch-lead" aria-hidden="true"><svg focusable="false"><path pathLength="1"/></svg></div>';
   const disclosure=split?lead+'<div id="'+esc(panelId)+'" class="po-cycle-branches-panel" hidden><div class="po-branch-bridge" aria-hidden="true"></div><ol class="cycle-branches'+(branches.length>3?' cycle-many':'')+'">'+branches.join('')+'</ol></div>':singleDetails;
-  return '<section class="load-board cycle-tree" aria-label="Purchase order timeline"><header class="load-head"><h2>Purchase order timeline</h2>'+poScmLink(order,esc,'View SCM')+'</header>'+
+  // The dock is a sibling of the details so the order page, not the short timeline card, bounds its sticky position.
+  return '<div class="load-board cycle-tree po-milestone-intro"><header class="load-head"><h2 id="po-milestone-heading">Purchase order timeline</h2>'+poScmLink(order,esc,'View SCM')+'</header>'+
     (invoices.length?'<dl class="load-metrics">'+metric('PO quantity',ordered)+metric(legacy?'On SCM loads':'Loaded',total(invoices)-total(pending))+metric('Awaiting load',total(pending))+metric('Unallocated',unallocated)+'</dl>':'')+
-    notes(revisions)+'<div class="po-cycle-rail">'+(trunk||railStep('Production completion',[{when:order.productionCompletedAt,quantity:ordered}],{quantity:false}))+scmRail+'</div>'+
+    notes(revisions)+'</div><section class="load-board cycle-tree po-milestone-dock" aria-labelledby="po-milestone-heading"><div class="po-cycle-rail">'+
+    (trunk||railStep('Production completion',[{when:order.productionCompletedAt,quantity:ordered}],{quantity:false}))+scmRail+'</div></section><div class="load-board cycle-tree po-milestone-details">'+
     (branches.length?'':'<p class="cycle-balance">'+(legacy?'Previously recorded shipments are shown in shipment milestones.':order.productionCompletedAt?'Ready for SCM · awaiting first invoice booking.':'Commercial invoice booking follows production completion.')+'</p>')+
-    disclosure+notes(cancelled)+(invoices.length&&unallocated?'<p class="cycle-balance">'+fmt(unallocated)+' units remain to book</p>':'')+'</section>';
+    disclosure+notes(cancelled)+(invoices.length&&unallocated?'<p class="cycle-balance">'+fmt(unallocated)+' units remain to book</p>':'')+'</div>';
 }

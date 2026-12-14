@@ -9,6 +9,7 @@ export function releasePoBranches(){
 
 function connect(button,panel){
   const rail=button.closest('.po-cycle-rail');
+  const dock=rail.parentElement?.classList.contains('po-milestone-dock')?rail.parentElement:null;
   const mark=button.querySelector('.step-mark');
   const lead=panel.previousElementSibling;
   const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -19,7 +20,7 @@ function connect(button,panel){
     const box=panel.getBoundingClientRect(), track=rail.getBoundingClientRect(), point=mark.getBoundingClientRect();
     const x=point.left+point.width/2;
     panel.style.setProperty('--branch-origin',Math.max(0,Math.min(box.width,x-box.left))+'px');
-    const visible=x>=track.left && x<=track.right;
+    const visible=x>=track.left && x<=track.right && (!dock || box.top>=dock.getBoundingClientRect().bottom-2);
     panel.dataset.originVisible=String(visible);
     // Route beside the label so the connector starts on the marker without striking through its text.
     if(lead?.classList.contains('po-branch-lead')){
@@ -49,6 +50,7 @@ function connect(button,panel){
   resize?.observe(rail);
   resize?.observe(mark);
   rail.addEventListener('scroll',align,{passive:true});
+  if(dock)window.addEventListener('scroll',align,{passive:true});
   window.addEventListener('resize',align);
   motion.addEventListener('change',motionChanged);
   return {
@@ -60,6 +62,11 @@ function connect(button,panel){
       button.setAttribute('aria-expanded',String(open));
       panel.hidden=false;
       panel.inert=!open;
+      // A pinned split can be opened far below its invoice list. Reveal the list directly below the rail.
+      if(open && dock){
+        const offset=panel.getBoundingClientRect().top-dock.getBoundingClientRect().bottom;
+        if(offset < -2)window.scrollBy({top:offset,behavior:'instant'});
+      }
       align();
       const target=open?panel.getBoundingClientRect().height:0;
       if(motion.matches||!panel.animate||Math.abs(height-target)<1){settle();return;}
@@ -73,6 +80,7 @@ function connect(button,panel){
       settle();
       resize?.disconnect();
       rail.removeEventListener('scroll',align);
+      if(dock)window.removeEventListener('scroll',align);
       window.removeEventListener('resize',align);
       motion.removeEventListener('change',motionChanged);
     }

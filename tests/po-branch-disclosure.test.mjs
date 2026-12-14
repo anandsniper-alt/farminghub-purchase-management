@@ -127,6 +127,25 @@ test('branch origin follows the split marker on scroll and resize, clamped to th
   assert.equal(f.panel.dataset.originVisible,'true');
 });
 
+test('opening a pinned split from further down the order reveals its invoices; closing does not move the page',t=>{
+  const f=fixture(t,{reduced:true}),scrolls=[];
+  let top=-600;
+  f.rail.parentElement={classList:{contains:cls=>cls==='po-milestone-dock'},getBoundingClientRect:()=>({bottom:140})};
+  f.panel.getBoundingClientRect=()=>({top,left:100,width:500,height:180});
+  f.win.scrollBy=({top:offset})=>{scrolls.push(offset);top-=offset;};
+  togglePoBranches(f.button);
+  assert.deepEqual(scrolls,[-740]);
+  assert.equal(top,140);
+  assert.equal(f.panel.dataset.originVisible,'true');
+  top=-100;f.win.emit('scroll');
+  assert.equal(f.panel.dataset.originVisible,'false');
+  togglePoBranches(f.button);
+  assertState(f,false);
+  assert.deepEqual(scrolls,[-740]);
+  releasePoBranches();
+  assert.equal(f.win.count('scroll'),0);
+});
+
 test('release settles pending animation and removes route-specific listeners',t=>{
   const f=fixture(t);
   togglePoBranches(f.button);f.finish();togglePoBranches(f.button);

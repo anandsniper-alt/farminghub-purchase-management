@@ -65,6 +65,9 @@ test('ten invoice branches start hidden behind an inline split control and retai
  const state={scm:{invoices,ros:[ro,{...ro,id:'r2',number:'RO-55',blNumber:'BL-222'}]}};
  const trunk='<b>PO issued</b><span>Production completion</span>';
  const html=renderPoScmTimeline(state,order,ui,trunk),rail=railMarkup(html);
+ const dock=elementMarkup(html,'section','aria-labelledby="po-milestone-heading"');
+ assert.ok(dock.includes(rail));
+ assert.doesNotMatch(dock,/class="load-metrics"|class="po-cycle-branches-panel"|class="cycle-balance"/);
  includesAll(rail,[trunk,'Partial loaded','Completed']);
  for(const label of milestones)assert.ok(!rail.includes('>'+label+'<'));
  assert.equal(countClass(html,'button','po-cycle-split'),1);
